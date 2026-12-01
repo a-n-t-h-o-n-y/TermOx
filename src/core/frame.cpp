@@ -173,13 +173,19 @@ void Frame::changed(int row)
     ++revision;
 }
 
-void Frame::clear(Style style)
+void Frame::clear(Style style) { clear_rows(0, size_.height, style); }
+
+void Frame::clear_rows(int first, int end, Style style)
 {
     validate(style);
-    for (int y = 0; y < size_.height; ++y) {
+    if (first < 0 || end < first || end > size_.height)
+        throw std::out_of_range{"Frame row range"};
+    for (int y = first; y < end; ++y) {
         changed(y);
     }
-    for (auto& cell : cells_) {
+    auto rows = std::span{cells_}.subspan((std::size_t)first * size_.width,
+                                          (std::size_t)(end - first) * size_.width);
+    for (auto& cell : rows) {
         if (cell.text.size() != 1 || cell.text[0] != U' ') {
             cell.text.assign(1, U' ');
         }

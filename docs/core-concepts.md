@@ -14,10 +14,11 @@ auto save = ox::Button{{.label = {.text = "Save"}}};
 auto row = ox::Row{std::tie(name, save)};
 ```
 
-Here, `row` borrows `name` and `save`; both must outlive it. `Row{name, save}` would
-store copies instead. Moving widgets into a layout transfers their state.
-`children` exposes the stored tuple or container, and `get_child<I>(layout)` accesses
-a fixed tuple child.
+Here, `row` borrows `name` and `save`, and both must outlive it. Move widgets into
+a layout to transfer ownership. Fixed layouts expose their tuple as `children`
+and support `get_child<I>(layout)`. Dynamic layouts offer `emplace_child(...)`,
+`child_at(index)`, and `edit_children(fn)` for changes such as erasing or reordering.
+`child_storage()` provides read-only access to the container.
 
 `Application` borrows its root widget. Keep the root and any borrowed descendants
 alive until the application is destroyed. Each widget belongs to one application.
@@ -60,10 +61,9 @@ For work that does not use a signal, `track(widget)` returns a weak view and
 
 ## Updating widgets
 
-Use setters such as `set_text` and `set_value` to change content. They request the
-needed layout and repaint. Direct public field edits are not observed automatically:
-call `refresh()` after changing configuration such as spacing, visibility, or styles.
-When changing a child's size or visibility, refresh its parent layout.
+Setters such as `set_text`, `set_visible`, `set_enabled`, and `set_width_policy`
+schedule the necessary work on an attached application. The next dispatch sees
+the updated tree. Call `refresh()` after directly editing public appearance fields.
 
 For drawing state outside widgets, call `app.request_repaint()`. Custom event
 handlers return [input effects](custom-widgets.md#input-and-effects) to request

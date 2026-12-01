@@ -3,7 +3,10 @@
 #include <string_view>
 #include <thread>
 
+#include <ox/application.hpp>
 #include <ox/core/event_loop.hpp>
+#include <ox/label.hpp>
+#include <ox/layout.hpp>
 
 // Compare the former 16 ms pump with readiness waiting on the same terminal and
 // queue. Only the worker posts across threads; terminal I/O stays on this thread.
@@ -11,6 +14,17 @@ int main(int argc, char** argv)
 {
     using namespace std::chrono_literals;
     using Clock = ox::EventLoop::Clock;
+    if (argc == 2 && std::string_view{argv[1]} == "--timer-layout") {
+        ox::Row<std::vector<ox::Label>> row;
+        ox::Application app{row};
+        ox::Timer timer{30ms, [&] {
+                            timer.stop();
+                            row.emplace_child("timer-layout-ready");
+                            return ox::EventResponse{};
+                        }};
+        app.loop().watch(timer);
+        return app.run();
+    }
     auto const polling = argc == 2 && std::string_view{argv[1]} == "--polling";
     auto terminal = ox::Terminal{};
     auto loop = ox::EventLoop{};

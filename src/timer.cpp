@@ -23,7 +23,7 @@ auto Timer::widget_action(Widget& widget, std::function<EventResponse(Widget&)> 
 {
     return [target = track(widget), action = std::move(action)] {
         auto* widget = target.try_get();
-        if (!widget || !widget->visible || !widget->enabled) { return EventResponse{}; }
+        if (!widget || !widget->visible() || !widget->enabled()) { return EventResponse{}; }
         if (widget->application_ && !widget->application_->is_interactive(*widget)) {
             return EventResponse{};
         }

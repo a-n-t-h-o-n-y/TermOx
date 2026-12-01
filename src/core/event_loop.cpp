@@ -199,11 +199,37 @@ void EventLoop::unwatch(std::weak_ptr<Timer::State> entry)
 
 void EventLoop::request_repaint() { apply({.repaint = true}); }
 
+void EventLoop::repaint_rows(int first, int end)
+{
+    if (end <= first || (repaint_ && dirty_rows_.empty())) return;
+    // Sorted, disjoint half-open ranges. Adjacent requests paint in one pass.
+    auto next =
+        std::lower_bound(dirty_rows_.begin(), dirty_rows_.end(), first,
+                         [](auto range, int row) { return range.second < row; });
+    if (next == dirty_rows_.end() || next->first > end) {
+        dirty_rows_.insert(next, {first, end});
+    }
+    else {
+        next->first = std::min(first, next->first);
+        next->second = std::max(end, next->second);
+        auto stop = std::next(next);
+        while (stop != dirty_rows_.end() && stop->first <= next->second) {
+            next->second = std::max(next->second, stop->second);
+            ++stop;
+        }
+        dirty_rows_.erase(std::next(next), stop);
+    }
+    repaint_ = true;
+}
+
 void EventLoop::quit(int code) { apply({.quit = code}); }
 
 void EventLoop::apply(EventResponse response)
 {
-    repaint_ |= response.repaint;
+    if (response.repaint) {
+        repaint_ = true;
+        dirty_rows_.clear();
+    }
     if (response.quit && !exit_code_) { exit_code_ = response.quit; }
 }
 

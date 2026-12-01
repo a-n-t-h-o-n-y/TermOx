@@ -81,38 +81,112 @@ auto child_references(Container& container) -> zzz::Generator<
     }
 }
 
+/// Fixed child storage exposing the tuple for structured bindings.
+template <typename Container, typename Owner>
+class ChildStorage {
+   public:
+    /// Retained immediate children in traversal order.
+    Container children;
+    /// Borrow the child container read-only.
+    auto child_storage() const -> Container const& { return children; }
+};
+
+/// Variable-size storage that notifies its owner of membership and order changes.
+template <DynamicContainer Container, typename Owner>
+class ChildStorage<Container, Owner> {
+   protected:
+    /// Retained immediate children in traversal order.
+    Container children;
+    ChildStorage() = default;
+    /// Take ownership of the supplied child container.
+    explicit ChildStorage(Container value) : children{std::move(value)} {}
+
+   public:
+    /// Borrow the child container read-only.
+    auto child_storage() const -> Container const& { return children; }
+    /// Borrow an individual widget. Throws std::out_of_range for an invalid index.
+    auto child_at(std::size_t i) -> auto& { return element_at(children, i); }
+    /// Borrow a child through a const container.
+    auto child_at(std::size_t i) const -> auto const&
+    { return element_at(children, i); }
+    /** Batch structural changes. The container reference is borrowed for this call. */
+    template <typename Edit>
+    void edit_children(Edit&& edit)
+    {
+        auto owner = track(static_cast<Owner&>(*this));
+        try {
+            owner.get().children_changed();
+            std::invoke(std::forward<Edit>(edit), owner.get().children);
+        }
+        catch (...) {
+            if (auto* w = owner.try_get()) w->children_changed();
+            throw;
+        }
+        if (auto* w = owner.try_get()) w->children_changed();
+    }
+    /// Append a child, schedule layout and return the inserted widget.
+    template <typename... Args>
+        requires requires(Container& c, Args&&... args) {
+            c.emplace_back(std::forward<Args>(args)...);
+        }
+    auto emplace_child(Args&&... args) -> auto&
+    {
+        auto& child = children.emplace_back(std::forward<Args>(args)...);
+        static_cast<Owner&>(*this).children_changed();
+        return child;
+    }
+
+   private:
+    template <typename Range>
+    static auto element_at(Range& range, std::size_t i) -> auto&
+    {
+        if (i >= std::ranges::size(range)) throw std::out_of_range{"Child index"};
+        return *std::ranges::next(
+            std::ranges::begin(range),
+            static_cast<std::ranges::range_difference_t<Range>>(i));
+    }
+};
+
 /** Shared Row/Column implementation over retained tuple or range storage.
  * Invisible children and overlays do not consume normal layout space. Axis policies
  * control allocation, gap separates visible children, and cross_align controls the
- * other axis. Call refresh() after changing storage or public layout configuration.
+ * other axis. Child edits and configuration setters schedule layout automatically.
  */
 template <typename Container, bool Horizontal>
-class LinearLayout : public Widget {
+class LinearLayout
+    : public Widget,
+      public ChildStorage<Container, LinearLayout<Container, Horizontal>> {
+    using Storage = ChildStorage<Container, LinearLayout<Container, Horizontal>>;
     static_assert(LayoutContainer<Container>);
 
    public:
     using Widget::handle;
-    /** Child storage retained by value; tuples of references borrow rather than own the
-     * referenced widgets.
-     */
-    Container children;
-    /** Nonnegative cells between adjacent children or field rows; call refresh() after
-     * direct changes.
-     */
-    int gap = 0;
-    /** Placement or stretching perpendicular to the layout's main axis. */
-    CrossAlign cross_align = CrossAlign::Stretch;
+    /// Spacing in cells between participating children.
+    auto gap() const -> int { return gap_; }
+    /// Set nonnegative inter-child spacing and schedule layout.
+    void set_gap(int cells)
+    {
+        if (cells < 0) throw std::invalid_argument{"Negative layout gap"};
+        if (std::exchange(gap_, cells) != cells) request_layout();
+    }
+    /// Alignment perpendicular to the main layout axis.
+    auto cross_align() const -> CrossAlign { return cross_align_; }
+    /// Change cross-axis alignment and schedule layout.
+    void set_cross_align(CrossAlign align)
+    {
+        if (std::exchange(cross_align_, align) != align) request_layout();
+    }
 
     /** Create empty default-initialized child storage without taking focus. */
     explicit LinearLayout()
         requires std::default_initializable<Container>
-        : Widget{FocusPolicy::None, SizePolicy::flex()}, children{}
+        : Widget{FocusPolicy::None, SizePolicy::flex()}, Storage{}
     {}
     /** Retain child storage by value; tuples of references continue to borrow external
      * widgets.
      */
     explicit LinearLayout(Container container)
-        : Widget{FocusPolicy::None, SizePolicy::flex()}, children{std::move(container)}
+        : Widget{FocusPolicy::None, SizePolicy::flex()}, Storage{std::move(container)}
     {}
     /** Build tuple/range storage from forwarded child values or references. */
     template <WidgetDerived... Widgets>
@@ -125,17 +199,17 @@ class LinearLayout : public Widget {
      */
     LinearLayout(LinearLayout&& other)
         : Widget{std::move(other)},
-          children{std::move(other.children)},
-          gap{other.gap},
-          cross_align{other.cross_align},
+          Storage{std::move(other.children)},
+          gap_{other.gap_},
+          cross_align_{other.cross_align_},
           targets_{std::move(other.targets_)},
           target_storage_{std::move(other.target_storage_)},
           policies_{std::move(other.policies_)},
           policy_storage_{std::move(other.policy_storage_)},
           rectangles_{std::move(other.rectangles_)},
           cross_{std::move(other.cross_)},
-          gap_{other.gap_},
-          cross_align_{other.cross_align_},
+          cached_gap_{other.cached_gap_},
+          cached_cross_align_{other.cached_cross_align_},
           available_{other.available_},
           arranging_{std::exchange(other.arranging_, false)},
           pending_{std::exchange(other.pending_, false)}
@@ -147,12 +221,12 @@ class LinearLayout : public Widget {
     {
         if (this == &other) { return *this; }
         Widget::operator=(std::move(other));
-        children = std::move(other.children);
-        gap = other.gap;
-        cross_align = other.cross_align;
-        cross_ = std::move(other.cross_);
+        this->children = std::move(other.children);
         gap_ = other.gap_;
         cross_align_ = other.cross_align_;
+        cross_ = std::move(other.cross_);
+        cached_gap_ = other.cached_gap_;
+        cached_cross_align_ = other.cached_cross_align_;
         targets_ = std::move(other.targets_);
         target_storage_ = std::move(other.target_storage_);
         policies_ = std::move(other.policies_);
@@ -167,23 +241,25 @@ class LinearLayout : public Widget {
     auto measure(Area available, esc::WidthPolicy policy = {}) const -> Area override
     {
         validate(available);
-        if (gap < 0) { throw std::invalid_argument{"Negative layout gap"}; }
+        if (gap_ < 0) { throw std::invalid_argument{"Negative layout gap"}; }
         auto primary = std::int64_t{0};
         auto secondary = 0;
         auto count = 0;
-        for_each_child(children, [&](Widget const& child) {
-            if (!child.visible || child.overlay) { return; }
+        for_each_child(this->children, [&](Widget const& child) {
+            if (!child.visible() || child.overlay()) { return; }
             auto natural = child.measure(available, policy);
             validate(natural);
             auto main = Horizontal ? natural.width : natural.height;
             auto cross = Horizontal ? natural.height : natural.width;
-            auto main_policy = Horizontal ? child.width_policy : child.height_policy;
-            auto cross_policy = Horizontal ? child.height_policy : child.width_policy;
+            auto main_policy =
+                Horizontal ? child.width_policy() : child.height_policy();
+            auto cross_policy =
+                Horizontal ? child.height_policy() : child.width_policy();
             main =
                 fit_length(main, main_policy, std::numeric_limits<int>::max(), false);
             cross =
                 fit_length(cross, cross_policy, std::numeric_limits<int>::max(), false);
-            primary += main + (count++ ? (std::int64_t)gap : 0);
+            primary += main + (count++ ? (std::int64_t)gap_ : 0);
             secondary = std::max(secondary, cross);
         });
         if (primary > std::numeric_limits<int>::max()) {
@@ -193,7 +269,12 @@ class LinearLayout : public Widget {
                           : Area{secondary, (int)primary};
     }
 
-    /** Call after editing children, visibility, or size policies. Arrange also always
+    void children_changed() override
+    {
+        if (arranging_) pending_ = true;
+        Widget::children_changed();
+    }
+    /** Arrange also always
      * refreshes descendants, even if this layout's geometry did not change. */
     void refresh() override
     {
@@ -201,9 +282,9 @@ class LinearLayout : public Widget {
         arrange(*this, bounds());
     }
     auto get_children() -> zzz::Generator<Widget&> override
-    { return child_references(children); }
+    { return child_references(this->children); }
     auto get_children() const -> zzz::Generator<Widget const&> override
-    { return child_references(children); }
+    { return child_references(this->children); }
 
    protected:
     void on_arrange(Rect) override
@@ -242,7 +323,7 @@ class LinearLayout : public Widget {
                     if (!layout) { return; }
                     auto* child = layout->targets_[i] ? *layout->targets_[i] : nullptr;
                     auto const rectangle = layout->rectangles_[i];
-                    if (child && child->visible) { arrange(*child, rectangle); }
+                    if (child && child->visible()) { arrange(*child, rectangle); }
                     layout = resolve();
                     if (!layout) { return; }
                     if (layout->pending_) {
@@ -271,14 +352,16 @@ class LinearLayout : public Widget {
     }
 
    private:
+    int gap_ = 0;
+    CrossAlign cross_align_ = CrossAlign::Stretch;
     std::vector<std::shared_ptr<Widget*>> targets_;
     std::vector<std::shared_ptr<Widget*>> target_storage_;
     std::vector<SizePolicy> policies_;
     std::vector<SizePolicy> policy_storage_;
     std::vector<Rect> rectangles_;
     std::vector<std::pair<Area, SizePolicy>> cross_;
-    int gap_ = -1;
-    CrossAlign cross_align_ = CrossAlign::Stretch;
+    int cached_gap_ = -1;
+    CrossAlign cached_cross_align_ = CrossAlign::Stretch;
     Area available_ = {-1, -1};
     bool arranging_ = false;
     bool pending_ = false;
@@ -289,24 +372,26 @@ class LinearLayout : public Widget {
         (void)track(child);
         auto available = size();
         available.width =
-            fit_length(available.width, child.width_policy, available.width, true);
+            fit_length(available.width, child.width_policy(), available.width, true);
         auto natural = child.measure(available, glyph_width_policy());
         validate(natural);
-        auto main = Horizontal ? child.width_policy : child.height_policy;
+        auto main = Horizontal ? child.width_policy() : child.height_policy();
         auto const extent = Horizontal ? natural.width : natural.height;
         (void)fit_length(extent, main, std::numeric_limits<int>::max(), false);
         main.minimum = std::max(main.minimum, std::min(extent, main.maximum));
-        return {main, {natural, Horizontal ? child.height_policy : child.width_policy}};
+        return {main,
+                {natural, Horizontal ? child.height_policy() : child.width_policy()}};
     }
     auto inputs_changed() const -> bool
     {
-        if (available_ != size() || gap_ != gap || cross_align_ != cross_align) {
+        if (available_ != size() || cached_gap_ != gap_ ||
+            cached_cross_align_ != cross_align_) {
             return true;
         }
         auto index = std::size_t{0};
         auto changed = false;
-        for_each_child(children, [&](Widget const& child) {
-            if (!child.visible || child.overlay) { return; }
+        for_each_child(this->children, [&](Widget const& child) {
+            if (!child.visible() || child.overlay()) { return; }
             auto const [main, cross] = inputs(child);
             changed |= index >= targets_.size() || targets_[index] != child.lifetime_ ||
                        main != policies_[index] || cross != cross_[index];
@@ -320,23 +405,23 @@ class LinearLayout : public Widget {
         policy_storage_.clear();
         auto next_cross = std::vector<std::pair<Area, SizePolicy>>{};
         target_storage_.clear();
-        for_each_child(children, [&](Widget& child) {
-            if (!child.visible || child.overlay) { return; }
+        for_each_child(this->children, [&](Widget& child) {
+            if (!child.visible() || child.overlay()) { return; }
             auto [main, cross] = inputs(child);
             policy_storage_.push_back(main);
             next_cross.push_back(cross);
             target_storage_.push_back(child.lifetime_);
         });
-        auto rectangles = Horizontal ? layout_row(policy_storage_, size(), gap)
-                                     : layout_column(policy_storage_, size(), gap);
+        auto rectangles = Horizontal ? layout_row(policy_storage_, size(), gap_)
+                                     : layout_column(policy_storage_, size(), gap_);
         auto const cross_available = Horizontal ? size().height : size().width;
         for (std::size_t i = 0; i < rectangles.size(); ++i) {
             auto const [natural, policy] = next_cross[i];
             auto const extent =
                 fit_length(Horizontal ? natural.height : natural.width, policy,
-                           cross_available, cross_align == CrossAlign::Stretch);
+                           cross_available, cross_align_ == CrossAlign::Stretch);
             auto offset = 0;
-            switch (cross_align) {
+            switch (cross_align_) {
                 case CrossAlign::Stretch:
                 case CrossAlign::Start: break;
                 case CrossAlign::Center: offset = (cross_available - extent) / 2; break;
@@ -357,8 +442,8 @@ class LinearLayout : public Widget {
         cross_.swap(next_cross);
         targets_.swap(target_storage_);
         available_ = size();
-        gap_ = gap;
-        cross_align_ = cross_align;
+        cached_gap_ = gap_;
+        cached_cross_align_ = cross_align_;
     }
 };
 }  // namespace detail

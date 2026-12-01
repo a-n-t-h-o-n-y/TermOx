@@ -68,13 +68,10 @@ class Padding : public Widget {
 
 /** Enumerate only the selected page; other pages keep their own visibility state. */
 template <LayoutContainer Container>
-class Stack : public Widget {
+class Stack : public Widget, public detail::ChildStorage<Container, Stack<Container>> {
+    using Storage = detail::ChildStorage<Container, Stack<Container>>;
    public:
     using Widget::handle;
-    /** Page container retained by the stack; only the selected page is exposed to the
-     * application tree.
-     */
-    Container children;
     /** Emits the optional selected page after page layout; invalidated selection is
      * reported as nullopt.
      */
@@ -85,7 +82,7 @@ class Stack : public Widget {
         : Stack{Container{}}
     {}
     /** Retain page storage and initially select index zero if it has pages. */
-    explicit Stack(Container children) : children{std::move(children)}
+    explicit Stack(Container children) : Storage{std::move(children)}
     {
         if (count()) { selected_ = 0; }
     }
@@ -126,7 +123,7 @@ class Stack : public Widget {
     {
         validate(available);
         auto const* page = selected_child();
-        return page && page->visible ? page->measure(available, policy) : Area{};
+        return page && page->visible() ? page->measure(available, policy) : Area{};
     }
     auto get_children() -> zzz::Generator<Widget&> override
     {
@@ -151,20 +148,20 @@ class Stack : public Widget {
         }
         auto* page = selected_child();
         request_repaint();
-        if (page && page->visible) { arrange(*page, {{}, size()}); }
+        if (page && page->visible()) { arrange(*page, {{}, size()}); }
     }
     std::optional<std::size_t> selected_;
     auto count() const -> std::size_t
     {
         auto result = std::size_t{0};
-        detail::for_each_child(children, [&](Widget const&) { ++result; });
+        detail::for_each_child(this->children, [&](Widget const&) { ++result; });
         return result;
     }
     auto selected_child() -> Widget*
     {
         Widget* result = nullptr;
         auto index = std::size_t{0};
-        detail::for_each_child(children, [&](Widget& child) {
+        detail::for_each_child(this->children, [&](Widget& child) {
             if (selected_ == index++) { result = &child; }
         });
         return result;
@@ -173,7 +170,7 @@ class Stack : public Widget {
     {
         Widget const* result = nullptr;
         auto index = std::size_t{0};
-        detail::for_each_child(children, [&](Widget const& child) {
+        detail::for_each_child(this->children, [&](Widget const& child) {
             if (selected_ == index++) { result = &child; }
         });
         return result;

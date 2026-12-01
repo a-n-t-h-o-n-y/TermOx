@@ -115,7 +115,7 @@ for an empty list and `show_indicator = false` to remove its marker gutter.
 See [ListView](https://a-n-t-h-o-n-y.github.io/TermOx/classox_1_1_list_view.html) for style fields.
 
 Style a Select or ComboBox list through `popup.child`, a TreeView through
-`Options::list`, and a LogView or numeric editor through `editor`. TreeView's
+`Options::list`, a LogView through `presentation`, and a numeric editor through `editor`. TreeView's
 `show_guides` and `guide_style` control branch lines independently of selection.
 
 ## Indicators

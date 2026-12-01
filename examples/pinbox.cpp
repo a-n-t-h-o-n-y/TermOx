@@ -239,8 +239,8 @@ int main(int argc, char** argv)
 
     auto& [pinbox, div, sidebar] = head.child.children;
 
-    sidebar.width_policy = SizePolicy::fixed(20);
-    get_child<6>(sidebar).height_policy = SizePolicy::fixed(1);
+    sidebar.set_width_policy(SizePolicy::fixed(20));
+    get_child<6>(sidebar).set_height_policy(SizePolicy::fixed(1));
     auto& color_select = get_child<1>(sidebar);
     auto& status = get_child<4>(sidebar);
     auto& clear_btn = get_child<8>(sidebar);

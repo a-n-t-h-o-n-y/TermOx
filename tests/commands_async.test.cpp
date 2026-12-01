@@ -149,7 +149,7 @@ TEST(menu_shortcuts_work_closed_and_open_and_propagate_quit_effects)
     app.dispatch(KeyEvent{.key = KeyCode::ArrowRight});
     app.dispatch(KeyEvent{.key = U'r', .modifiers = {.ctrl = true}});
     ASSERT(calls == 2);
-    ASSERT(!bar.menu(0).visible || !app.is_interactive(bar.menu(0)));
+    ASSERT(!bar.menu(0).visible() || !app.is_interactive(bar.menu(0)));
     app.dispatch(KeyEvent{.key = KeyCode::F8});
     ASSERT(app.loop().exit_code() == 7);
 }

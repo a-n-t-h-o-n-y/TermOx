@@ -104,6 +104,7 @@ auto add(Probe& parent, Point at, Area size, FocusPolicy policy = FocusPolicy::N
     -> Probe&
 {
     auto& child = parent.children.emplace_back(std::make_unique<Probe>(policy));
+    parent.children_changed();
     arrange(*child, {at, size});
     return *child;
 }
@@ -178,10 +179,10 @@ TEST(routing_hidden_and_disabled_ancestors_prune_all_input_and_focus)
     auto root = Probe{};
     arrange(root, {root.at(), {10, 3}});
     auto& hidden = add(root, {0, 0}, {3, 3});
-    hidden.visible = false;
+    hidden.set_visible(false);
     auto& hidden_child = add(hidden, {0, 0}, {3, 3}, FocusPolicy::Strong);
     auto& disabled = add(root, {3, 0}, {3, 3});
-    disabled.enabled = false;
+    disabled.set_enabled(false);
     auto& disabled_child = add(disabled, {0, 0}, {3, 3}, FocusPolicy::Strong);
     disabled_child.glyph = U'd';
     auto& chosen = add(root, {6, 0}, {4, 3}, FocusPolicy::Tab);
@@ -226,16 +227,17 @@ TEST(routing_hover_reconciles_geometry_and_activation_without_pointer_motion)
     auto& child = add(root, {0, 0}, {4, 2});
     auto app = Application{root};
     app.dispatch(MouseMove{.at = {1, 0}, .held_button = {}});
-    child.visible = false;
+    child.set_visible(false);
     app.step();
     ASSERT(child.leaves == 1);
-    child.visible = true;
+    child.set_visible(true);
     app.step();
     ASSERT(child.enters == 2);
     arrange(child, {{4, 0}, child.size()});
     app.step();
     ASSERT(child.leaves == 2);
     root.children.clear();
+    root.children_changed();
     app.step();  // No callback through the destroyed hover path.
 }
 
@@ -307,21 +309,22 @@ TEST(routing_focus_recovers_on_disable_hide_detach_and_policy_change)
     auto& first = add(root, {0, 0}, {4, 2}, FocusPolicy::Strong);
     auto& second = add(root, {4, 0}, {4, 2}, FocusPolicy::Strong);
     auto app = Application{root};
-    first.enabled = false;
+    first.set_enabled(false);
     app.step();
     ASSERT(!first.is_focused() && first.focus_outs == 1 && second.is_focused());
-    first.enabled = true;
-    second.visible = false;
+    first.set_enabled(true);
+    second.set_visible(false);
     app.step();
     ASSERT(first.is_focused());
-    first.focus_policy = FocusPolicy::None;
+    first.set_focus_policy(FocusPolicy::None);
     app.step();
     ASSERT(!app.focus().get().valid());
-    second.visible = true;
+    second.set_visible(true);
     app.step();
     ASSERT(second.is_focused());
     auto detached = std::move(root.children.back());
     root.children.pop_back();
+    root.children_changed();
     app.step();
     ASSERT(!detached->is_focused() && detached->focus_outs == 2);
     auto other = Probe{FocusPolicy::Strong};
@@ -332,12 +335,12 @@ TEST(routing_focus_recovers_on_disable_hide_detach_and_policy_change)
 TEST(routing_focus_tracks_widget_relocation_and_move_assignment_invalidates_old_target)
 {
     auto root = Row<std::vector<Probe>>{};
-    root.children.emplace_back(FocusPolicy::Strong);
+    root.emplace_child(FocusPolicy::Strong);
     arrange(root, {root.at(), {10, 2}});
     auto app = Application{root};
-    auto original = track(root.children.front());
+    auto original = track(root.child_at(0));
     for (int i = 0; i < 10; ++i) {
-        root.children.emplace_back(FocusPolicy::Strong);
+        root.emplace_child(FocusPolicy::Strong);
     }
     arrange(root, root.bounds());
     app.step();
@@ -365,6 +368,7 @@ TEST(routing_destroyed_focus_and_external_lifetime_storage_never_dangle)
     auto view = track(child);
     auto external = track(child);
     root.children.clear();
+    root.children_changed();
     app.step();
     ASSERT(!view.valid() && !app.focus().get().valid() &&
            external.try_get() == nullptr);
@@ -383,6 +387,7 @@ TEST(routing_callback_can_destroy_the_target_and_still_bubble_safely)
     auto app = Application{root};
     child.key_action = [&] {
         root.children.clear();
+        root.children_changed();
         return EventResponse{};
     };
     ASSERT(app.dispatch(KeyEvent{.text = U"x"}).handled);
@@ -439,14 +444,15 @@ TEST(routing_widget_timer_results_and_ancestor_eligibility_control_paint)
     timer.start(now);
     app.step(now + 10ms);
     ASSERT(child.ticks == 1 && !app.loop().needs_repaint());
-    parent.enabled = false;
+    parent.set_enabled(false);
     app.step(now + 20ms);
     ASSERT(child.ticks == 1);
-    parent.enabled = true;
+    parent.set_enabled(true);
     child.reply = {.repaint = true};
     app.step(now + 30ms);
     ASSERT(child.ticks == 2 && app.loop().needs_repaint());
     parent.children.clear();
+    parent.children_changed();
     ASSERT(!timer.is_running());
     app.step(now + 40ms);
 }
@@ -485,16 +491,17 @@ TEST(routing_checked_geometry_rejects_overflow_without_hit_test_overflow)
 TEST(routing_focus_out_relocation_reacquires_pending_target)
 {
     auto root = Row<std::vector<Probe>>{};
-    root.children.emplace_back(FocusPolicy::Strong);
-    root.children.emplace_back(FocusPolicy::Strong);
+    root.emplace_child(FocusPolicy::Strong);
+    root.emplace_child(FocusPolicy::Strong);
     arrange(root, {root.at(), {10, 2}});
     auto app = Application{root};
-    auto target = track(root.children[1]);
-    root.children[0].out_action = [&] {
-        root.children.reserve(root.children.capacity() + 20);
+    auto target = track(root.child_at(1));
+    root.child_at(0).out_action = [&] {
+        root.edit_children(
+            [&](auto& children) { children.reserve(children.capacity() + 20); });
         return EventResponse{};
     };
-    app.set_focus(root.children[1]);
+    app.set_focus(root.child_at(1));
     ASSERT(target.valid() && target.get().is_focused() && target.get().focus_ins == 1);
     ASSERT(app.focus().get() == target);
 }
@@ -507,16 +514,16 @@ TEST(routing_focus_and_hover_mutations_precede_mouse_delivery)
     auto& second = add(root, {3, 0}, {3, 2}, FocusPolicy::Strong);
     auto app = Application{root};
     first.out_action = [&] {
-        second.enabled = false;
+        second.set_enabled(false);
         return EventResponse{};
     };
     app.dispatch(MousePress{{4, 0}, MouseButton::Left});
     ASSERT(second.presses.empty());
     ASSERT(first.is_focused() && !second.is_focused());
     first.out_action = {};
-    second.enabled = true;
+    second.set_enabled(true);
     second.enter_action = [&] {
-        second.enabled = false;
+        second.set_enabled(false);
         return EventResponse{};
     };
     app.dispatch(MouseMove{.at = {-1, 0}, .held_button = {}});
@@ -540,7 +547,7 @@ TEST(routing_focused_cursor_uses_the_painted_clip_and_disappears_when_disabled)
     app.request_repaint();
     app.paint();
     ASSERT((app.loop().cursor == Point{2, 1}));
-    child.enabled = false;
+    child.set_enabled(false);
     app.step();
     app.paint();
     ASSERT(!app.loop().cursor && !child.is_focused());
@@ -575,6 +582,7 @@ TEST(routing_nested_dispatch_preserves_outer_ancestry_when_a_subtree_is_destroye
         app.set_focus(second);
         ASSERT(app.dispatch(KeyEvent{.text = U"nested"}).handled);
         root.children.erase(root.children.begin());
+        root.children_changed();
         return EventResponse{};
     };
     ASSERT(app.dispatch(KeyEvent{.text = U"outer"}).handled);
@@ -621,8 +629,10 @@ TEST(routing_mouse_propagates_with_original_coordinates_after_siblings_are_reord
     child->move_action = [&] {
         arrange(parent, {{4, 1}, parent.size()});
         std::ranges::reverse(root.children);
+        root.children_changed();
     };
     parent.children.push_back(std::move(child));
+    parent.children_changed();
     auto app = Application{root};
     app.dispatch(MouseMove{.at = {3, 1}, .held_button = {}});
     ASSERT((parent.moves == std::vector<Point>{{1, 0}}));
@@ -640,6 +650,7 @@ TEST(routing_failed_tree_refresh_preserves_focus_and_recovers_after_correction)
     ASSERT_THROWS(app.step(), std::overflow_error);
     ASSERT(child.is_focused() && app.focus().get() == track(child));
     root.children.pop_back();
+    root.children_changed();
     app.dispatch(KeyEvent{.text = U"x"});
     ASSERT(child.keys == 1 && root.keys == 1);
 }
@@ -655,9 +666,11 @@ TEST(routing_live_detachment_and_reattachment_update_timer_ownership)
     timer.start(now);
     auto detached = std::move(root.children.back());
     root.children.pop_back();
+    root.children_changed();
     app.step(now + 10ms);
     ASSERT(!timer.is_running() && child.ticks == 0 && !child.is_focused());
     root.children.push_back(std::move(detached));
+    root.children_changed();
     timer.start(now + 10ms);
     app.step(now + 20ms);
     ASSERT(timer.is_running() && child.ticks == 1 && child.is_focused());
@@ -673,7 +686,9 @@ TEST(routing_failed_attachment_keeps_rejecting_foreign_widgets_until_detached)
     auto first_app = Application{first};
     auto second_app = Application{second};
     first.children.push_back(std::move(second.children.back()));
+    first.children_changed();
     second.children.pop_back();
+    second.children_changed();
     ASSERT_THROWS(first_app.step(), std::logic_error);
     ASSERT_THROWS(first_app.step(), std::logic_error);
     ASSERT(child.is_focused() && child.keys == 0);
@@ -682,4 +697,34 @@ TEST(routing_failed_attachment_keeps_rejecting_foreign_widgets_until_detached)
     ASSERT(child.is_focused() && child.keys == 1);
     ASSERT(first_app.focus().get() == track(child) &&
            !second_app.focus().get().valid());
+}
+
+TEST(clean_dispatch_reuses_the_tree_and_notified_edits_reconcile_before_delivery)
+{
+    struct Container : Widget {
+        int traversals = 0;
+        Probe child{FocusPolicy::Strong};
+        auto get_children() -> zzz::Generator<Widget&> override
+        {
+            ++traversals;
+            co_yield child;
+        }
+        void on_arrange(Rect) override { arrange(child, {{}, size()}); }
+    } root;
+    auto app = Application{root};
+    app.dispatch(esc::Resize{{8, 2}});
+    app.paint();
+    int settled = root.traversals;
+    for (int i = 0; i < 8; ++i)
+        app.dispatch(KeyEvent{.text = U"a"});
+    ASSERT(root.child.keys == 8 && root.traversals == settled);
+    root.child.set_focus_policy(FocusPolicy::None);
+    ASSERT(!root.child.request_focus());
+    app.dispatch(KeyEvent{.text = U"a"});
+    ASSERT(root.child.keys == 8 && !app.focus().get().valid());
+    root.child.set_shortcuts(
+        [](auto const&) { return EventResponse{.handled = true}; });
+    ASSERT(app.dispatch(KeyEvent{.text = U"a"}).handled);
+    root.child.set_enabled(false);
+    ASSERT(!app.dispatch(KeyEvent{.text = U"a"}).handled);
 }

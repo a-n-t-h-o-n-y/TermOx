@@ -225,7 +225,7 @@ TEST(popup_repositions_on_resize_and_hides_with_its_owner)
     auto node = std::ranges::find(tree, track(static_cast<Widget&>(choice.popup.child)),
                                   &WidgetNode::widget);
     ASSERT(node->visible.size.width <= 6 && node->visible.size.height <= 2);
-    choice.visible = false;
+    choice.set_visible(false);
     app.step();
     tree = widget_tree(root);
     node = std::ranges::find(tree, track(static_cast<Widget&>(choice.popup.child)),
@@ -389,12 +389,12 @@ TEST(root_overlay_paints_after_the_entire_normal_tree_and_shortcut_effects_survi
     ASSERT((app.loop().screen[Point{5, 2}].text == U"P"));
     scene.popup.hide();
     app.step();
-    scene.shortcuts = [&](KeyEvent const&) {
-        scene.shortcuts = {};
+    scene.set_shortcuts([&](KeyEvent const&) {
+        scene.set_shortcuts({});
         return EventResponse{.repaint = true};
-    };
+    });
     auto response = app.dispatch(KeyEvent{.key = U'q'});
-    ASSERT(response.repaint && !response.handled && !scene.shortcuts);
+    ASSERT(response.repaint && !response.handled && !scene.shortcuts());
 }
 
 TEST(combo_popup_keeps_logical_ownership_inside_a_modal_dialog)

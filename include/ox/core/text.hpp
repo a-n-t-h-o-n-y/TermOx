@@ -44,6 +44,9 @@ struct TextLine {
     auto operator==(TextLine const&) const -> bool = default;
 };
 
+/** Measure a printable single line, using the same orphan-mark and width rules as TextLayout. */
+auto single_line_width(std::string_view text, esc::WidthPolicy policy = {}) -> int;
+
 /** Printable display form; tabs become spaces and orphan marks get a dotted circle. */
 [[nodiscard]] auto display_grapheme(std::string_view cluster,
                                     int column,

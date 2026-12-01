@@ -113,6 +113,9 @@ class EventLoop {
         return result;
     }
 
+    /** Settle an attached application's tree on both sides of the event batch. */
+    auto step(Application&, Clock::time_point now = Clock::now()) -> EventResponse;
+
     /** Paint an application's pending frame, clearing directly to its theme background. */
     auto paint(Application& application) -> bool;
 
@@ -125,6 +128,8 @@ class EventLoop {
     {
         if (!repaint_ || exit_code_) { return false; }
         repaint_ = false;
+        dirty_rows_.clear();
+        painted_frame_.reset();
         if constexpr (requires {
                           { handler.paint(Canvas{screen}) } -> std::same_as<Cursor>;
                       }) {
@@ -152,6 +157,9 @@ class EventLoop {
     std::deque<Event> events_;
     std::vector<std::weak_ptr<Timer::State>> timers_;
     bool repaint_ = false;
+    std::vector<std::pair<int, int>> dirty_rows_;
+    std::shared_ptr<char const> painted_frame_;
+    void repaint_rows(int first, int end);
     std::optional<int> exit_code_;
 
     auto take_events() -> std::deque<Event>;

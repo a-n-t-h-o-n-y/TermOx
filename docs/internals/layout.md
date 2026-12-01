@@ -80,9 +80,8 @@ and child access.
 
 The public refresh workflow is described in [Layout](../layout.md#changing-a-layout).
 `arrange(layout, bounds)` also always refreshes descendants, even when the bounds have
-not changed. Refresh the layout whose children changed; a refresh from outside arrangement
-can also start at an ancestor to propagate through nested layouts. Public field edits do
-not observe themselves automatically.
+not changed. Structural child edits queue layout automatically. An explicit refresh
+from outside arrangement can also start at an ancestor and propagate through nested layouts.
 
 Arrangement collects visible children without allocating a coroutine. Policies and
 private identity slots use reusable vectors. Slots follow moves and clear on destruction
@@ -97,10 +96,10 @@ Hooks can relocate children through vector growth/removal, move or destroy the p
 or request another refresh. A refresh during an active pass is deferred. If membership,
 visibility, policies, or size changed, the old plan is discarded and the new plan applied;
 redundant unchanged requests settle without recursive arrangement. Callback mutations
-also get checked at the end of the pass. Use refresh after removing a still-live child
-into another container to discard its old pending arrangement. Mutation callbacks must
-settle rather than continually alter their own layout constraints. Changes to nested
-containers during a hook should refresh that nested layout directly.
+also get checked at the end of the pass. Editing a layout with `edit_children()`
+discards pending arrangements of children removed by the edit. Custom containers
+call `children_changed()` when their membership or traversal order changes.
+Mutation callbacks must eventually settle on a stable layout.
 
 Identity slots are resolved after each callback; no raw child pointer survives into
 the next hook. Exceptions reset the arrangement state, allowing a later refresh to recover.

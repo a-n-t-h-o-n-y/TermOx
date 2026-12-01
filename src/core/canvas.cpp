@@ -12,6 +12,11 @@ Canvas::Canvas(Frame& frame, Point at, Area size, Rect clip)
     : frame_{frame}, at_{at}, size_{size}, clip_{intersection(Rect{at, size}, clip)}
 { validate(size); }
 
+auto Canvas::clipped(Rect local) const -> Canvas
+{
+    return Canvas{frame_, at_, size_, intersection(clip_, {to_global(local.at), local.size})};
+}
+
 auto Canvas::global_clip() const -> Rect
 { return intersection(clip_, Rect{{0, 0}, frame_.size()}); }
 

@@ -96,6 +96,7 @@ add_library(TermOx STATIC
     include/ox/layout.hpp
     include/ox/lineedit.hpp
     include/ox/detail/text_control.hpp
+    include/ox/detail/width_policy.hpp
     include/ox/dotgrid.hpp
     include/ox/pixelgrid.hpp
     include/ox/put.hpp

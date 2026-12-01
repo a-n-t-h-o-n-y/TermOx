@@ -249,7 +249,7 @@ int main()
         },
     };
 
-    get_child<1>(head).height_policy = SizePolicy::fixed(1);
+    get_child<1>(head).set_height_policy(SizePolicy::fixed(1));
 
     Connection{.signal = get_child(get_child<0>(head)).score_update,
                .slot = [](int score, auto& int_label) { int_label.value = score; }}(

@@ -356,12 +356,12 @@ TEST(popup_and_dialog_gaps_cover_underlying_text_and_restore_it_on_close)
     for (auto theme : {Theme::plain(), Theme::dark(), Theme::light()}) {
         auto content =
             Column{Label{"Note"}, LineEdit{}, Button{{.label = {.text = "Accept"}}}};
-        content.gap = 2;
+        content.set_gap(2);
         auto popup = Popup{std::move(content)};
         check(popup, theme);
         auto body =
             Column{Label{"Note"}, LineEdit{}, Button{{.label = {.text = "Accept"}}}};
-        body.gap = 2;
+        body.set_gap(2);
         auto dialog = Dialog{std::move(body), "Dialog"};
         check(dialog, theme);
     }
@@ -369,9 +369,9 @@ TEST(popup_and_dialog_gaps_cover_underlying_text_and_restore_it_on_close)
 TEST(form_fields_respect_width_limits_and_clip_them_on_small_screens)
 {
     auto number = IntegerEdit{{.value = 12, .suffix = " voices"}};
-    number.width_policy = SizePolicy::fixed(22);
+    number.set_width_policy(SizePolicy::fixed(22));
     auto name = LineEdit{};
-    name.width_policy = SizePolicy::max(36);
+    name.set_width_policy(SizePolicy::max(36));
     auto form =
         Form{std::tie(number, name), std::vector<FormField>{{"Voices"}, {"Name"}}};
     auto app = Application{form};
@@ -403,7 +403,7 @@ TEST(default_tab_indicator_remains_scheduled_for_the_slower_selection_transition
 TEST(form_measures_wrapped_fields_using_their_constrained_width)
 {
     auto editor = TextBox{{.text = "one two three four five six seven eight"}};
-    editor.width_policy = SizePolicy::fixed(8);
+    editor.set_width_policy(SizePolicy::fixed(8));
     auto expected = editor.measure({8, 100}).height;
     auto form = Form{std::tie(editor), std::vector<FormField>{{"Notes"}}};
     auto natural = form.measure({80, 100});

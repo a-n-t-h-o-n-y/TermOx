@@ -82,9 +82,11 @@ allocation failure preserves the original public state.
 
 `TextBox::append_lines` combines these operations, updates any matching measurement
 cache, and emits ordinary change/selection/scroll notifications. Like `set_text`, it
-is allowed on a read-only control. LogView uses it for bounded streaming. Work still
-includes moving retained bytes and indices in contiguous storage; it is not a
-constant-time ring buffer.
+is allowed on a read-only control. Contiguous streaming edits move retained bytes
+and indices. `LogView` keeps a deque of independently laid-out LF-terminated
+records. Absolute record starts enable byte and row lookup by binary search.
+Appending measures the incoming records and eviction drops the old layouts.
+Changing the wrapping width or Unicode width policy can reflow the retained log.
 
 ## Navigation and history
 

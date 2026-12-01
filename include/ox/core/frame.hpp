@@ -74,6 +74,8 @@ class Frame {
      * before mutation.
      */
     void clear(Style style = {});
+    /** Clear complete rows in [first, end), preserving all other row revisions. */
+    void clear_rows(int first, int end, Style style = {});
 
     /** Place exactly one printable grapheme; false means its full footprint did not
      * fit. */
@@ -83,6 +85,7 @@ class Frame {
     friend class detail::SingleColumnPainter;
     friend class Canvas;
     friend class Renderer;
+    friend class EventLoop;
     // A retained identity prevents address reuse and equal revisions on unrelated
     // frames from hiding changes. Copies receive their own identity.
     std::shared_ptr<char const> identity_ = std::make_shared<char>();

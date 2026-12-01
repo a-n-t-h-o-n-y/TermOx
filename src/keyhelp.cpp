@@ -9,10 +9,10 @@ KeyHelp::KeyHelp(std::vector<std::shared_ptr<Command>> value)
       bindings{std::move(value)}
 {
     auto lifetime = track(*this);
-    shortcuts = [lifetime](KeyEvent const& key) {
+    set_shortcuts([lifetime](KeyEvent const& key) {
         auto* self = lifetime.try_get();
         return self ? self->handle(key) : EventResponse{};
-    };
+    });
 }
 auto KeyHelp::handle(KeyEvent const& key) -> EventResponse
 { return dispatch_commands(bindings, key); }

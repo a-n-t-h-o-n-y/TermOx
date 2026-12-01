@@ -15,7 +15,8 @@ struct Counter : ox::Widget {
         if (event.action == ox::KeyAction::Release) { return {}; }
         if (!event.matches(U' ', {}, event.action)) { return {}; }
         ++value;
-        return {.handled = true, .repaint = true};
+        request_repaint();
+        return {.handled = true};
     }
 
     auto paint(ox::Canvas canvas) -> ox::Cursor override
@@ -45,7 +46,7 @@ int main()
 ## Input and effects
 
 Presses, repeats, and releases reach the same key overload with their original action.
-The example handles Space presses and repeats. Tab and Shift-Tab presses/repeats are
+The counter requests a repaint of the rows it occupies after each Space press or repeat. Tab and Shift-Tab presses/repeats are
 reserved for application focus navigation. Paste uses `handle(esc::PasteChunk const&)`.
 Override `mouse_enter`, `mouse_leave`, `focus_in`, or `focus_out` for lifecycle feedback.
 
@@ -63,8 +64,9 @@ policy changes. `get_children()` returns a borrowed range of a composite's child
 
 `measure(available, glyph_width_policy)` reports natural content size without
 changing state. Width and height policies constrain the allocation. Call `refresh()`
-after public configuration changes, and refresh a nested layout when its children
-change. Arrangement mutations must eventually settle.
+after editing public appearance fields. Custom composites call `children_changed()`
+when they change the collection returned by `get_children()`, including reordering
+live children. Notify before any callback that could reenter the application. Arrangement mutations must eventually settle.
 
 See [Widget](https://a-n-t-h-o-n-y.github.io/TermOx/classox_1_1_widget.html) for hooks and geometry contracts, and
 [layout internals](internals/layout.md#refresh-and-callback-mutations) for reentrant

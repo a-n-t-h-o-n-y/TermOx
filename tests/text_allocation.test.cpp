@@ -326,14 +326,14 @@ TEST(
     for (int budget = 0; budget < 64; ++budget) {
         auto row = ox::Row<std::vector<ox::Widget>>{};
         for (int i = 0; i < 10; ++i) {
-            row.children.emplace_back();
+            row.emplace_child();
         }
         ox::arrange(row, {{}, {20, 3}});
         auto before = std::vector<ox::Rect>{};
-        for (auto const& child : row.children) {
+        for (auto const& child : row.child_storage()) {
             before.push_back(child.bounds());
         }
-        row.children.front().width_policy = ox::SizePolicy::fixed(1);
+        row.child_at(0).set_width_policy(ox::SizePolicy::fixed(1));
         remaining_allocations = budget;
         try {
             row.refresh();
@@ -345,10 +345,10 @@ TEST(
             remaining_allocations = -1;
             ++failures;
             for (std::size_t i = 0; i < before.size(); ++i) {
-                ASSERT(row.children[i].bounds() == before[i]);
+                ASSERT(row.child_at(i).bounds() == before[i]);
             }
             row.refresh();
-            ASSERT(row.children.front().size().width == 1);
+            ASSERT(row.child_at(0).size().width == 1);
         }
         catch (...) {
             remaining_allocations = -1;
@@ -358,7 +358,7 @@ TEST(
     ASSERT(failures > 0 && succeeded);
     auto row = ox::Row<std::vector<ox::Widget>>{};
     for (int i = 0; i < 10; ++i) {
-        row.children.emplace_back();
+        row.emplace_child();
     }
     ox::arrange(row, {{}, {20, 3}});
     remaining_allocations = 0;
@@ -370,7 +370,7 @@ TEST(
         throw;
     }
     remaining_allocations = -1;
-    ASSERT(row.children.back().at().x == 18);
+    ASSERT(row.child_at(row.child_storage().size() - 1).at().x == 18);
 }
 
 TEST(pixel_reset_allocation_failure_preserves_shape_and_colors)

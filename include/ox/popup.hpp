@@ -43,35 +43,35 @@ class Popup : public Widget {
     sl::Signal<void()> on_open;
     /** Emits when a visible popup is dismissed; the previous owner may regain focus. */
     sl::Signal<void()> on_close;
-    /** Retain overlay content, initially hidden and modal; default dismissal accepts
+    /** Retain overlay content, initially hidden and modal. Default dismissal accepts
      * Escape, Tab, and outside presses.
      */
     explicit Popup(Child child) : Widget{FocusPolicy::Click}, child{std::move(child)}
     {
-        visible = false;
-        overlay = true;
-        modal = true;
+        set_visible(false);
+        set_overlay(true);
+        set_modal(true);
         auto lifetime = track(*this);
-        shortcuts = [lifetime](KeyEvent const& event) {
+        set_shortcuts([lifetime](KeyEvent const& event) {
             auto* self = lifetime.try_get();
-            if (self && self->visible && self->close_on_tab &&
+            if (self && self->visible() && self->close_on_tab &&
                 event.action != KeyAction::Release &&
                 (event.matches(KeyCode::Tab, {}, event.action) ||
                  event.matches(KeyCode::Tab, {.shift = true}, event.action))) {
                 return EventResponse{.repaint = self->hide()};
             }
             return EventResponse{};
-        };
+        });
     }
     /** Return the overlay's visible flag. */
-    auto is_open() const -> bool { return visible; }
+    auto is_open() const -> bool { return visible(); }
     /** Show and raise the overlay, arrange it against screen/anchor bounds, and emit on_open.
      * Return false when already open. An attached application manages modal input and focus recovery.
      */
     auto show() -> bool
     {
-        if (visible) { return false; }
-        visible = true;
+        if (visible()) { return false; }
+        set_visible(true);
         bring_to_front();
         auto lifetime = track(*this);
         refresh();
@@ -83,10 +83,8 @@ class Popup : public Widget {
      */
     auto hide() -> bool
     {
-        if (!visible) { return false; }
-        visible = false;
-        request_layout();
-        request_repaint();
+        if (!visible()) { return false; }
+        set_visible(false);
         on_close();
         return true;
     }
@@ -115,10 +113,10 @@ class Popup : public Widget {
     auto handle(MousePress const& e) -> EventResponse override
     {
         if (close_on_outside && !contains(child.bounds(), e.at)) {
-            auto handled = modal;
+            auto handled = modal();
             return {.handled = handled, .repaint = hide()};
         }
-        return {.handled = modal};
+        return {.handled = modal()};
     }
 
    protected:

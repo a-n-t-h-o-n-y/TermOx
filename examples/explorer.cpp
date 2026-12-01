@@ -137,29 +137,29 @@ try {
     auto reload = Button{{.label = {.text = "Refresh"}}};
     auto heading = label("Explorer");
     heading.role = Surface::Accent;
-    heading.width_policy = SizePolicy::fixed(10);
-    up.width_policy = SizePolicy::fixed(6);
-    reload.width_policy = SizePolicy::fixed(11);
+    heading.set_width_policy(SizePolicy::fixed(10));
+    up.set_width_policy(SizePolicy::fixed(6));
+    reload.set_width_policy(SizePolicy::fixed(11));
     auto path_label = label("Path");
-    path_label.width_policy = SizePolicy::fixed(7);
+    path_label.set_width_policy(SizePolicy::fixed(7));
     path_label.role = Surface::Muted;
     auto location = Row{std::tie(path_label, path_field, up, reload)};
-    location.gap = 1;
-    location.height_policy = SizePolicy::fixed(1);
+    location.set_gap(1);
+    location.set_height_policy(SizePolicy::fixed(1));
 
     auto filter = LineEdit{{.text = initial_filter}};
-    filter.width_policy = SizePolicy::bounded(12, 28);
+    filter.set_width_policy(SizePolicy::bounded(12, 28));
     auto filter_label = label("Filter");
-    filter_label.width_policy = SizePolicy::fixed(7);
+    filter_label.set_width_policy(SizePolicy::fixed(7));
     filter_label.role = Surface::Muted;
     auto search_space = Widget{};
     auto hidden = CheckBox{{.label = {.text = "Hidden files"}}};
     auto preview_toggle = CheckBox{{.checked = true, .label = {.text = "Preview"}}};
-    hidden.width_policy = SizePolicy::fixed(18);
-    preview_toggle.width_policy = SizePolicy::fixed(14);
+    hidden.set_width_policy(SizePolicy::fixed(18));
+    preview_toggle.set_width_policy(SizePolicy::fixed(14));
     auto search = Row{std::tie(filter_label, filter, search_space, hidden, preview_toggle)};
-    search.gap = 1;
-    search.height_policy = SizePolicy::fixed(1);
+    search.set_gap(1);
+    search.set_height_policy(SizePolicy::fixed(1));
 
     auto folders = TreeView{};
     auto folder_bar = QuietScrollBar{};
@@ -194,17 +194,17 @@ try {
     auto smaller = Button{{.label = {.text = "−"}}};
     auto larger = Button{{.label = {.text = "+"}}};
     auto image_tools = Row{std::tie(fit, actual, smaller, larger)};
-    image_tools.gap = 1;
-    image_tools.height_policy = SizePolicy::fixed(1);
-    image_tools.visible = false;
+    image_tools.set_gap(1);
+    image_tools.set_height_policy(SizePolicy::fixed(1));
+    image_tools.set_visible(false);
     auto preview_title = label("Preview");
     preview_title.role = Surface::Muted;
     auto preview_body = Column{std::tie(preview_title, image_tools, preview_content)};
     auto preview_frame = Padding{view(preview_body), std::array{0, 1, 1, 1}};
     auto files_and_preview = PaneDivider{view(table_frame), view(preview_frame), .62};
     auto body = PaneDivider{view(folder_frame), view(files_and_preview), .20};
-    body.width_policy = SizePolicy::flex();
-    body.height_policy = SizePolicy::flex();
+    body.set_width_policy(SizePolicy::flex());
+    body.set_height_policy(SizePolicy::flex());
     auto browser_viewport = BrowserViewport{body};
     auto status = label("Loading…");
     status.role = Surface::Muted;
@@ -253,16 +253,16 @@ try {
     auto quit = command({.text = "Quit", .action = [] { return EventResponse{.quit = 0}; }});
     auto menu = MenuBar{{{"File", {{parent_command}, {refresh_command}, {path_command}, {quit}}},
                          {"View", {{preview_command}, {hidden_command}, {dark}, {light}, {terminal}}}}};
-    menu.height_policy = SizePolicy::fixed(1);
+    menu.set_height_policy(SizePolicy::fixed(1));
     auto menu_row = Row{std::tie(heading, menu)};
-    menu_row.gap = 2;
+    menu_row.set_gap(2);
     auto header = Padding{std::move(menu_row), std::array{0, 0, 1, 0}};
-    header.height_policy = SizePolicy::fixed(2);
+    header.set_height_policy(SizePolicy::fixed(2));
     auto controls = Padding{Column{std::tie(location, search)}, std::array{0, 0, 1, 0}};
-    controls.height_policy = SizePolicy::fixed(3);
+    controls.set_height_policy(SizePolicy::fixed(3));
     auto help = KeyHelp{{path_command, filter_command, parent_command, refresh_command,
                          preview_command, commands_command}};
-    help.height_policy = SizePolicy::fixed(1);
+    help.set_height_policy(SizePolicy::fixed(1));
     palette.set_commands({parent_command, refresh_command, path_command, filter_command,
                           preview_command, hidden_command, dark, light, terminal, quit});
     auto content = Column{std::tie(header, controls, browser_viewport, status, help, command_dialog)};
@@ -299,9 +299,8 @@ try {
     set_theme(theme_name == "dark" ? 0 : theme_name == "light" ? 1 : 2);
     auto show_text = [&](std::string text) {
         preview_text.set_text(text);
-        image_tools.visible = false;
+        image_tools.set_visible(false);
         preview_pages.select(0);
-        preview_body.refresh();
     };
     auto report_count = [&] {
         status.set_text(std::to_string(rows.size()) + " / " + std::to_string(directory.entries.size()) +
@@ -331,9 +330,8 @@ try {
                 if (result.image) {
                     result.image->name = explorer::display(result.image->name);
                     image.set_image(std::move(*result.image));
-                    image_tools.visible = true;
+                    image_tools.set_visible(true);
                     preview_pages.select(1);
-                    preview_body.refresh();
                     status.set_text(image.description());
                 }
                 else show_text(std::move(result.text));
@@ -398,7 +396,7 @@ try {
         if (requested.is_relative() && !directory.path.empty()) requested = directory.path / requested;
         auto ticket = ++generation;
         loading = true; pending_preview = false;
-        table.enabled = false; folders.enabled = false; root.refresh();
+        table.set_enabled(false); folders.set_enabled(false);
         status.set_text("Loading " + explorer::display(requested.string()));
         enqueue([&, requested, ticket](std::stop_token stop) {
             auto result = explorer::Directory{};
@@ -410,7 +408,7 @@ try {
             app.post(event::Custom{.action = [&, ticket, result = std::move(result), error = std::move(error)]() mutable {
                 if (generation != ticket) return EventResponse{};
                 loading = false;
-                table.enabled = true; folders.enabled = true; root.refresh();
+                table.set_enabled(true); folders.set_enabled(true);
                 if (!error.empty()) { status.set_text("Cannot open directory: " + error); return EventResponse{}; }
                 directory = std::move(result);
                 if (first_load) {
@@ -447,9 +445,8 @@ try {
     hidden.on_change.connect([&](bool) { if (!loading) { rebuild_tree(); rebuild_rows(); } });
     preview_toggle.on_change.connect([&](bool visible) {
         // SplitPane always arranges both panes; a full ratio returns its space to the table.
-        preview_frame.visible = visible;
+        preview_frame.set_visible(visible);
         files_and_preview.set_ratio(visible ? .62 : 1.);
-        root.refresh();
         if (!loading) preview();
     });
     up.on_activate.connect([&] { navigate(directory.path.parent_path()); });

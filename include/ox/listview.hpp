@@ -3,6 +3,8 @@
  */
 #pragma once
 #include <chrono>
+#include <map>
+#include <ox/detail/width_policy.hpp>
 #include <ox/scrollbar.hpp>
 #include <ox/selection.hpp>
 #include <ox/widget.hpp>
@@ -207,7 +209,13 @@ class ListView : public Widget {
     TextLayout empty_layout_;
     Point offset_ = {};
     Area content_ = {};
-    mutable std::vector<TextLayout> layouts_;
+    std::vector<TextLayout> layouts_;  // Visible rows only, reused across paints.
+    mutable detail::OwnedWidthPolicy width_policy_cache_;
+    mutable std::map<int, std::size_t> width_counts_;
+    void ensure_widths(esc::WidthPolicy) const;
+    void remove_width(int width);
+    auto measure_widths(std::span<ListItem const>, esc::WidthPolicy) const
+        -> std::map<int, std::size_t>;
     std::vector<std::size_t> notified_rows_;
     std::optional<std::size_t> notified_current_;
     std::optional<std::tuple<Point, Area, Area>> notified_scroll_;

@@ -170,13 +170,13 @@ TEST(log_streaming_handles_batches_larger_than_capacity)
 {
     auto log = LogView{{.max_lines = 2}};
     log.append("one\ntwo\nthree\nfour\n");
-    ASSERT(log.editor.text() == "three\nfour\n");
-    log.editor.select_all();
+    ASSERT(log.text() == "three\nfour\n");
+    log.select_all();
     log.append("five\nsix\nseven\n");
-    ASSERT(log.editor.text() == "six\nseven\n");
-    ASSERT(log.editor.editor().caret() == 0 && log.editor.editor().anchor() == 0);
+    ASSERT(log.text() == "six\nseven\n");
+    ASSERT(log.selection().first == 0 && log.selection().second == 0);
     log.set_max_lines(1);
-    ASSERT(log.editor.text() == "seven\n");
+    ASSERT(log.text() == "seven\n");
 }
 
 TEST(streaming_measure_cache_matches_fresh_textboxes_across_geometry_and_placeholder)
@@ -245,4 +245,63 @@ TEST(palette_equivalent_matches_preserve_current_row_scroll_and_notifications)
             ASSERT(current == 0 && selected == 0);
         }
     }
+}
+
+TEST(log_stream_selection_matches_wrapped_unicode_and_copies_only_selected_bytes)
+{
+    auto log = LogView{{.max_lines = 3, .follow_tail = false, .wrap = TextWrap::Any}};
+    auto app = Application{log};
+    app.dispatch(esc::Resize{{4, 2}});
+    log.append("old\n界éz\nlast");
+    log.set_caret(4);
+    log.set_caret(10, true);
+    ASSERT(log.copy() && app.clipboard.read() == "界é");
+    ASSERT_THROWS(log.set_caret(5), std::invalid_argument);
+    auto before = log.text();
+    ASSERT_THROWS(log.append("good\nbad\x1b"), std::invalid_argument);
+    ASSERT(log.text() == before);
+    log.append("next");
+    ASSERT(log.copy() && app.clipboard.read() == "界é");
+    ASSERT(log.size_bytes() == log.text().size());
+    log.set_wrap(TextWrap::None);
+    log.select_all();
+    ASSERT(log.copy() && app.clipboard.read() == "界éz\nlast\nnext\n");
+    ASSERT(app.paint());
+}
+
+TEST(list_width_counts_track_equal_maxima_and_owned_unicode_width_policies)
+{
+    auto list = ListView{{.items = {{"wide"}, {"same"}, {"界"}}}};
+    list.erase_item(0);
+    ASSERT(list.content_size().width == 4);
+    list.set_item(0, {"x"});
+    ASSERT(list.content_size().width == 2);
+    {
+        std::array changes{esc::ScalarWidthOverride{U'界', 1}};
+        auto p = esc::WidthPolicy{.overrides = changes};
+        ASSERT(list.measure({1, 1}, p).width == 1);
+    }
+    list.insert_item(2, {"abc"});
+    ASSERT(list.content_size().width == 3);
+    list.erase_item(2);
+    ASSERT(list.content_size().width == 2);
+}
+
+TEST(log_navigation_crosses_records_and_reveals_complete_wide_graphemes)
+{
+    LogView log{{.max_lines = 3, .follow_tail = false, .wrap = TextWrap::None}};
+    Application app{log};
+    app.dispatch(esc::Resize{{3, 2}});
+    log.append("界界x\n\nlonger line");
+    log.set_caret(7);
+    ASSERT(log.scroll_offset().x == 4);
+    log.handle(KeyEvent{.key = KeyCode::ArrowRight});
+    ASSERT(log.caret() == 8);
+    log.handle(KeyEvent{.key = KeyCode::ArrowRight});
+    ASSERT(log.caret() == 9);
+    log.handle(KeyEvent{.key = KeyCode::ArrowLeft, .modifiers = {.shift = true}});
+    ASSERT(log.copy() && app.clipboard.read() == "\n");
+    log.set_caret(3);
+    log.handle(KeyEvent{.key = KeyCode::ArrowLeft});
+    ASSERT(log.caret() == 0);
 }

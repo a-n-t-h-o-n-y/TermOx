@@ -273,7 +273,7 @@ TEST(application_paste_stays_with_the_original_editor_across_focus_changes)
     ASSERT(first.text() == "é" && second.text().empty());
     ASSERT(first.undo() && first.text().empty());
     app.dispatch(esc::PasteChunk{"x", true, false});
-    second.enabled = false;
+    second.set_enabled(false);
     ASSERT(!app.dispatch(esc::PasteChunk{"end", false, true}).handled);
     ASSERT(second.text().empty());
 }

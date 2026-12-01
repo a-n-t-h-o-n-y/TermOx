@@ -12,7 +12,7 @@ import termios
 import time
 
 
-def smoke(executable, inputs, args=()):
+def smoke(executable, inputs, args=(), initial_text=None):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 120, 0, 0))
     original = termios.tcgetattr(slave)
@@ -35,6 +35,11 @@ def smoke(executable, inputs, args=()):
         drain(0.1)
         assert process.poll() is None, output.decode(errors="replace")
         assert b"\x1b[?1049h" in output, f"alternate screen was not entered: {bytes(output)!r}"
+        if initial_text is not None:
+            deadline = time.monotonic() + 5
+            while initial_text not in output and process.poll() is None and time.monotonic() < deadline:
+                drain(0.05)
+            assert initial_text in output, "timer-added child did not paint before further input"
         before = len(output)
         for data in inputs:
             os.write(master, data)
@@ -141,6 +146,8 @@ def event_loop_smoke(executable):
 def main():
     build = Path(sys.argv[1])
     event_loop_smoke(build / "tests" / "TermOx.tests.event_loop_terminal")
+    smoke(build / "tests" / "TermOx.tests.event_loop_terminal", [],
+          ["--timer-layout"], initial_text=b"timer-layout-ready")
     renderer_smoke(build / "tests" / "TermOx.tests.renderer_terminal")
     examples = build / "examples"
     smoke(examples / "TermOx.examples.pong", [b"\r", b"\x1b[B", b"\x1b[A"])

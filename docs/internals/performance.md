@@ -24,7 +24,7 @@ application workloads. Pass one flag to select a suite:
 | `--paint` | Frame clearing and widget painting |
 | `--application` | Complete headless application frames |
 | `--table` | DataTable updates and viewport scaling |
-| `--views` | LogView streaming, TreeView changes, and CommandPalette searches |
+| `--views` | LogView streaming, ListView edits, TreeView changes, and CommandPalette searches |
 
 For example, save text layout results as CSV:
 
@@ -58,7 +58,7 @@ python3 tests/benchmark_paint_pipeline.py /path/to/before-benchmarks \
 ```
 
 The default suites are `renderer`, `paint`, and `application`. Use `--modes` to
-select from those or `layout`, `table`, and `views`:
+select from those or `routing`, `layout`, `table`, and `views`:
 
 ```sh
 python3 tests/benchmark_paint_pipeline.py /path/to/before-benchmarks \
@@ -67,8 +67,8 @@ python3 tests/benchmark_paint_pipeline.py /path/to/before-benchmarks \
 ```
 
 For the standalone executables, pass the corresponding before/after binaries and
-use `--modes arrangement` or `--modes pixels`. The script does not support the
-routing or editing suites; run those directly for each revision.
+use `--modes arrangement` or `--modes pixels`. Run the editing suite directly
+for each revision.
 
 Each suite runs in three fresh processes per revision, alternating execution
 order. The script checks that workload names, iteration counts, and checksums
@@ -103,6 +103,20 @@ Neither includes allocation counts, image decoding, or resampling.
 Small timing changes may be noise. These results describe the measured workloads;
 interactive performance also depends on terminal size, font, emulator, and I/O.
 Previous CSV measurements remain in [benchmark-results](../../tests/benchmark-results/).
+
+### Widget updates
+
+The [widget update comparison](../../tests/benchmark-results/widget-updates.csv)
+covers the routing, application, and views suites on x86-64 macOS with Apple Clang
+17 in Release mode. The baseline is `31748fd3`. Both binaries include the
+single-row repaint and list append/erase workloads. Routing and application
+results use three fresh processes per revision. The views suite uses six to
+check variation in the command-palette timings. All workload checksums matched.
+
+The single-row workload changes one of 60 widgets on a 200-column screen.
+The list workload inserts and erases a row at the end of the model and reads its
+measured width. The streaming-log workloads append to a log that is already at
+its retention limit. The application variant also steps the event loop.
 
 ## Measure event-loop waiting
 

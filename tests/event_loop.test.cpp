@@ -312,16 +312,16 @@ TEST(detached_widgets_stop_their_timers_and_can_join_another_application)
         }
     };
     auto root = Column<std::vector<Counter>>{};
-    root.children.emplace_back();
+    root.emplace_child();
     auto timer =
-        Timer{root.children.front(), 10ms, [](auto& widget) { return widget.tick(); }};
+        Timer{root.child_at(0), 10ms, [](auto& widget) { return widget.tick(); }};
     auto first = Application{root};
     auto const now = EventLoop::Clock::time_point{};
     timer.start(now);
     first.step(now + 10ms);
-    ASSERT(root.children.front().ticks == 1);
-    auto detached = std::move(root.children.front());
-    root.children.clear();
+    ASSERT(root.child_at(0).ticks == 1);
+    auto detached = std::move(root.child_at(0));
+    root.edit_children([&](auto& children) { children.clear(); });
     first.step(now + 20ms);
     ASSERT(!timer.is_running());
     auto second = Application{detached};
@@ -421,3 +421,50 @@ TEST(event_loop_wait_observes_borrowed_input_without_consuming_it)
     ::close(descriptors[1]);
 }
 #endif
+
+TEST(terminal_driver_and_headless_steps_settle_posted_layout_before_paint)
+{
+    for (bool use_driver : {true, false}) {
+        auto row = Row<std::vector<Label>>{};
+        row.emplace_child("A");
+        auto app = Application{row};
+        app.dispatch(esc::Resize{{8, 1}});
+        app.paint();
+        app.post(event::Custom{[&] {
+            auto& child = row.emplace_child("B");
+            child.set_width_policy(SizePolicy::fixed(2));
+            return EventResponse{};
+        }});
+        if (use_driver)
+            app.loop().step(app);
+        else
+            app.step();
+        ASSERT(row.child_at(1).size().width == 2);
+        ASSERT(app.loop().paint(app));
+        ASSERT((app.loop().screen[Point{6, 0}].text == U"B" ||
+                app.loop().screen[Point{7, 0}].text == U"B"));
+        ASSERT(!app.loop().needs_repaint());
+    }
+}
+
+TEST(pending_layout_retries_after_a_throwing_arrangement_hook)
+{
+    struct Root : Widget {
+        bool fail = false;
+        int passes = 0;
+        void on_arrange(Rect) override
+        {
+            ++passes;
+            if (std::exchange(fail, false)) throw std::runtime_error{"layout"};
+        }
+    } root;
+    Application app{root};
+    app.dispatch(esc::Resize{{4, 2}});
+    app.paint();
+    root.fail = true;
+    app.request_layout();
+    ASSERT_THROWS(app.paint(), std::runtime_error);
+    auto failed_pass = root.passes;
+    ASSERT(app.paint());
+    ASSERT(root.passes == failed_pass + 1);
+}

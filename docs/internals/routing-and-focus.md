@@ -22,8 +22,8 @@ visible bounds, and input eligibility. The root starts at `{0, 0}`; child positi
 are relative to their parents. Coordinates use checked translation and the same
 rectangle intersection rules as `Canvas`.
 
-An invisible widget (`visible = false`) hides its entire subtree. A disabled widget
-(`enabled = false`) remains visible but excludes its entire subtree from input,
+An invisible widget (`set_visible(false)`) hides its entire subtree. A disabled widget
+(`set_enabled(false)`) remains visible but excludes its entire subtree from input,
 focus, and application-owned widget timer callbacks. Painting runs background and own content before children, then overlays; siblings
 follow their container order. See [custom widget painting](../custom-widgets.md#painting).
 
@@ -138,8 +138,10 @@ application destruction still attempts detachment if a focus-out callback throws
 The root is borrowed and should outlive the application; its tracked identity follows moves. The library is
 single-threaded for widget mutation; background work should post an event-loop action.
 
-Traversal and attachment storage are reused. An unchanged tree skips attachment
-reconciliation, and an unchanged hover path needs no allocation. Focus consumes its
+Widget setters, geometry changes, lifetime changes, and structural edits invalidate
+the routing snapshot. Clean input delivery reuses it across callbacks. Each attached
+widget has a snapshot index for geometry and eligibility queries. Queries during
+pending structural changes can still see newly added children. Focus consumes its
 borrowed tree snapshot before invoking callbacks, so reentrant dispatch can safely
 replace application storage. Failed attachment attempts remain pending and are retried;
 a foreign widget cannot bypass ownership checks on a subsequent unchanged traversal.

@@ -269,6 +269,7 @@ void routing_benchmarks()
         measure("routing.reorder." + std::to_string(count), 100, [&](int) {
             std::rotate(root.children.begin(), root.children.begin() + 1,
                         root.children.end());
+            root.children_changed();
             return (std::size_t)app.step().repaint;
         });
     }
@@ -355,6 +356,29 @@ void paint_benchmarks()
 
 void application_benchmarks()
 {
+    struct Stripe : ox::Widget {
+        char32_t mark = U'a';
+        void toggle()
+        {
+            mark = mark == U'a' ? U'b' : U'a';
+            request_repaint();
+        }
+        auto paint(ox::Canvas canvas) -> ox::Cursor override
+        {
+            ox::fill(canvas, mark);
+            return {};
+        }
+    };
+    auto stripes = ox::Column{std::array<Stripe, 60>{}};
+    auto striped_app = ox::Application{stripes};
+    striped_app.dispatch(esc::Resize{{200, 60}});
+    striped_app.paint();
+    measure("application.single_row.200x60", 100, [&](int) {
+        auto& stripe = ox::get_child<30>(stripes);
+        stripe.toggle();
+        striped_app.paint();
+        return striped_app.loop().screen[ox::Point{0, 30}].text.front();
+    });
     auto document = std::string{};
     for (int i = 0; i < 1000; ++i) {
         document += std::to_string(i) +
@@ -503,18 +527,26 @@ void view_benchmarks()
             text += "Record " + std::to_string(i) +
                     ": status received from worker; value=12345; 界 é\n";
         }
+        auto list = ox::ListView{};
+        list.set_items(std::vector<ox::ListItem>((std::size_t)count, {"steady width"}));
+        measure("views.list.append_erase." + std::to_string(count), 10, [&](int) {
+            list.insert_item(list.items().size(), {"a longer temporary row"});
+            auto width = list.content_size().width;
+            list.erase_item(list.items().size() - 1);
+            return width + list.content_size().width;
+        });
         auto log = ox::LogView{{.max_lines = (std::size_t)count,
                                 .follow_tail = false,
-                                .editor = {.wrap = ox::TextWrap::None}}};
+                                .wrap = ox::TextWrap::None}};
         ox::arrange(log, {{}, {80, 24}});
         log.append(text);
         measure("views.log.append." + std::to_string(count), 10, [&](int) {
             log.append("Newest record: status received from worker; value=12345; 界 é");
-            return log.editor.text().size();
+            return log.size_bytes();
         });
         auto root = ox::Column{ox::LogView{{.max_lines = (std::size_t)count,
                                             .follow_tail = false,
-                                            .editor = {.wrap = ox::TextWrap::None}}},
+                                            .wrap = ox::TextWrap::None}},
                                ox::Label{"Status"}};
         auto& app_log = ox::get_child<0>(root);
         auto app = ox::Application{root};
@@ -525,7 +557,7 @@ void view_benchmarks()
             app_log.append(
                 "Newest record: status received from worker; value=12345; 界 é");
             app.step();
-            return app_log.editor.text().size();
+            return app_log.size_bytes();
         });
         auto children = std::vector<ox::TreeNode>{};
         for (int i = 0; i < count; ++i) {

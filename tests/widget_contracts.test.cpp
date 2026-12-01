@@ -42,7 +42,7 @@ TEST(pointer_capture_follows_root_moves_and_cancels_when_owner_is_disabled_or_re
     app.dispatch(MouseRelease{{0, 0}, MouseButton::Left});
     ASSERT(!moved.is_pointer_captured());
     app.dispatch(MousePress{{0, 0}, MouseButton::Left});
-    moved.enabled = false;
+    moved.set_enabled(false);
     app.step();
     ASSERT(!moved.is_pointer_captured() && !moved.is_pressed());
     auto stack = Stack{Button{}, Button{}};
@@ -218,8 +218,8 @@ TEST(editor_selection_signals_preserve_anchor_caret_order_and_utf8_byte_units)
 TEST(measured_layout_combines_axis_policies_gap_unicode_and_cross_alignment)
 {
     auto row = Row{Label{"界"}, Button{{.label = {.text = "run"}}}};
-    row.gap = 2;
-    row.cross_align = CrossAlign::Center;
+    row.set_gap(2);
+    row.set_cross_align(CrossAlign::Center);
     arrange(row, {{}, {10, 3}});
     ASSERT((row.measure({10, 3}) == Area{7, 1}));
     ASSERT(std::get<0>(row.children).size().height == 1 &&

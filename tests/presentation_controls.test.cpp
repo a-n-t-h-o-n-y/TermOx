@@ -129,7 +129,7 @@ TEST(choice_indicators_have_independent_colors_and_preserve_explicit_glyphs)
     box.refresh();
     app.paint();
     ASSERT((app.loop().screen[Point{1, 0}].style.foreground == Color{colors::blue}));
-    box.enabled = false;
+    box.set_enabled(false);
     box.refresh();
     app.paint();
     ASSERT((app.loop().screen[Point{1, 0}].style.traits.contains(Trait::Dim)));

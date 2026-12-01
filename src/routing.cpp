@@ -16,12 +16,12 @@ void append_tree(
     validate(widget.size());
     auto const bounds = Rect{origin, widget.size()};
     auto const visible =
-        widget.visible ? intersection(bounds, clip) : Rect{origin, {0, 0}};
-    input = input && widget.visible && widget.enabled;
+        widget.visible() ? intersection(bounds, clip) : Rect{origin, {0, 0}};
+    input = input && widget.visible() && widget.enabled();
     auto const index = tree.size();
     tree.push_back({track(widget), parent, 0, bounds, visible, input});
     for (auto& child : widget.get_children()) {
-        if (child.overlay) {
+        if (child.overlay()) {
             overlays.push_back({track(child), input,
                                 visible.size.width > 0 && visible.size.height > 0,
                                 index});
@@ -54,8 +54,8 @@ void widget_tree(Widget& root, std::vector<WidgetNode>& tree)
                          [](auto const& a, auto const& b) {
                              auto* x = std::get<0>(a).try_get();
                              auto* y = std::get<0>(b).try_get();
-                             return (x ? x->overlay_order : 0) <
-                                    (y ? y->overlay_order : 0);
+                             return (x ? x->overlay_order() : 0) <
+                                    (y ? y->overlay_order() : 0);
                          });
         auto const [target, input, show, parent] = overlays[i];
         if (auto* widget = target.try_get()) {
@@ -68,7 +68,7 @@ void widget_tree(Widget& root, std::vector<WidgetNode>& tree)
     for (std::size_t i = 0; i < tree.size(); ++i) {
         auto const& n = tree[i];
         if (n.input && n.visible.size.width && n.visible.size.height &&
-            n.widget.valid() && n.widget.get().modal) {
+            n.widget.valid() && n.widget.get().modal()) {
             active = i;
         }
     }
@@ -112,7 +112,7 @@ auto focus_order(std::span<WidgetNode const> tree) -> std::vector<std::size_t>
             tree[i].visible.size.width == 0 || tree[i].visible.size.height == 0) {
             continue;
         }
-        auto const policy = tree[i].widget.get().focus_policy;
+        auto const policy = tree[i].widget.get().focus_policy();
         if (policy == FocusPolicy::Tab || policy == FocusPolicy::Strong) {
             order.push_back(i);
         }

@@ -95,10 +95,14 @@ Label::Label(char const* text_) : Label{std::string{text_}} {}
 auto Label::set_text(std::string value) -> bool
 {
     if (value == text) { return false; }
+    auto policy = glyph_width_policy();
     auto analysis = TextLayout{};
-    measure_label(analysis, value, vertical);
+    auto natural = measure_label(analysis, value, vertical, policy);
+    bool needs_layout = measure_layout_.text() != text ||
+                        measure_label(measure_layout_, text, vertical, policy) != natural;
+    swap(measure_layout_, analysis);
     text.swap(value);
-    request_layout();
+    if (needs_layout) request_layout();
     request_repaint();
     return true;
 }
@@ -114,8 +118,8 @@ void Label::refresh()
     if (policy_vertical_ != vertical) {
         auto before = Options{.vertical = policy_vertical_};
         auto after = Options{.vertical = vertical};
-        if (width_policy == before.width_policy) width_policy = after.width_policy;
-        if (height_policy == before.height_policy) height_policy = after.height_policy;
+        if (width_policy() == before.width_policy) set_width_policy(after.width_policy);
+        if (height_policy() == before.height_policy) set_height_policy(after.height_policy);
         policy_vertical_ = vertical;
     }
     Widget::refresh();

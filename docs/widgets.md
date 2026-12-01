@@ -226,9 +226,14 @@ record. Logs follow their tail until the user scrolls upward. Call
 `set_follow_tail(true)` to resume. While paused, appends preserve the viewport and
 selection relative to retained text.
 
-The public read-only `editor` supplies selection, copying, wrapping, and styling.
-Append on the application thread; [post results](recipes.md#background-work) from
-workers. Logs and trees support [linked scrollbars](layout.md#link-a-scrollbar).
+`LogView` owns read-only selection, copying, scrolling, and wrapping. Use
+`set_caret(byte, extend)`, `select_all()`, and `copy()` to control selection.
+`lines()` borrows retained records, `size_bytes()` returns their LF-terminated
+length, and `text()` materializes a snapshot. Use `set_wrap()` or configure
+`Options::presentation` for styling and line numbers.
+
+Append on the application thread. Workers can [post results](recipes.md#background-work).
+Logs and trees support [linked scrollbars](layout.md#link-a-scrollbar).
 
 ## Progress and activity
 

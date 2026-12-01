@@ -174,3 +174,105 @@ TEST(dotgrid_batch_validates_all_visible_masks_before_writing)
     auto empty = Frame{{0, 0}, {.overrides = overrides}};
     grid.paint(Canvas{empty});
 }
+
+TEST(widget_damage_repaints_overlapping_layers_and_preserves_clean_rows_and_cursor)
+{
+    struct Ink : Widget {
+        using Widget::Widget;
+        char32_t glyph = U'x';
+        int paints = 0;
+        void change(char32_t value)
+        {
+            glyph = value;
+            request_repaint();
+        }
+        auto paint(Canvas c) -> Cursor override
+        {
+            ++paints;
+            fill(c, glyph);
+            return Point{};
+        }
+    };
+    struct Scene : Widget {
+        Ink top{FocusPolicy::Strong}, bottom, foreground;
+        auto get_children() -> zzz::Generator<Widget&> override
+        {
+            co_yield top;
+            co_yield bottom;
+            co_yield foreground;
+        }
+        void on_arrange(Rect) override
+        {
+            arrange(top, {{0, 0}, {4, 1}});
+            arrange(bottom, {{0, 2}, {4, 1}});
+            arrange(foreground, {{1, 2}, {2, 1}});
+        }
+    } scene;
+    auto app = Application{scene};
+    app.dispatch(esc::Resize{{4, 3}});
+    ASSERT(app.paint());
+    auto top_paints = scene.top.paints;
+    auto front_paints = scene.foreground.paints;
+    scene.bottom.change(U'y');
+    ASSERT(app.paint());
+    ASSERT(scene.top.paints == top_paints &&
+           scene.foreground.paints == front_paints + 1);
+    ASSERT((app.loop().cursor == Point{0, 0}));
+    ASSERT((app.loop().screen[Point{0, 2}].text == U"y"));
+    ASSERT((app.loop().screen[Point{1, 2}].text == U"x"));
+    Frame reference{{4, 3}};
+    app.paint(Canvas{reference});
+    same_frame(reference, app.loop().screen);
+    scene.bottom.change(U'z');
+    app.request_repaint();
+    top_paints = scene.top.paints;
+    ASSERT(app.paint() && scene.top.paints == top_paints + 1);
+}
+
+TEST(disjoint_dirty_rows_skip_the_clean_middle_and_recover_after_paint_errors)
+{
+    struct RowInk : Widget {
+        int paints = 0;
+        bool fail = false;
+        void invalidate() { request_repaint(); }
+        auto paint(Canvas c) -> Cursor override
+        {
+            ++paints;
+            if (fail) throw std::runtime_error{"paint"};
+            fill(c, U'x');
+            return {};
+        }
+    };
+    auto scene = Column{RowInk{}, RowInk{}, RowInk{}};
+    auto& [first, middle, last] = scene.children;
+    auto app = Application{scene};
+    app.dispatch(esc::Resize{{2, 3}});
+    ASSERT(app.paint());
+    int previous = middle.paints;
+    first.invalidate();
+    last.invalidate();
+    ASSERT(app.paint() && middle.paints == previous);
+    last.fail = true;
+    last.invalidate();
+    ASSERT_THROWS(app.paint(), std::runtime_error);
+    last.fail = false;
+    ASSERT(app.paint() && middle.paints == previous + 1);
+}
+
+TEST(equal_width_label_updates_only_repaint_its_row)
+{
+    struct Neighbor : Widget {
+        int paints = 0;
+        auto paint(Canvas) -> Cursor override { ++paints; return {}; }
+    };
+    auto scene = Column{Label{"old"}, Neighbor{}};
+    auto& [label, neighbor] = scene.children;
+    Application app{scene};
+    app.dispatch(esc::Resize{{8, 2}});
+    app.paint();
+    auto original = neighbor.paints;
+    label.set_text("界x");
+    ASSERT(app.paint() && neighbor.paints == original);
+    label.set_text("longer");
+    ASSERT(app.paint() && neighbor.paints == original + 1);
+}

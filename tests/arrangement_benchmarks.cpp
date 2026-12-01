@@ -51,14 +51,14 @@ int main(int argc, char** argv)
                  "operation\n";
     for (int count : {10, 1000}) {
         auto row = ox::Row<std::vector<ox::Widget>>{};
-        row.children.reserve((std::size_t)count);
+        row.edit_children([&](auto& children) { children.reserve((std::size_t)count); });
         for (int i = 0; i < count; ++i)
-            row.children.emplace_back(ox::FocusPolicy::None,
+            row.emplace_child(ox::FocusPolicy::None,
                                       ox::SizePolicy::flex((float)(1 + i % 5)));
         ox::arrange(row, {{}, {2000, 20}});
         auto sum = [&] {
             std::size_t s = 0;
-            for (auto const& c : row.children)
+            for (auto const& c : row.child_storage())
                 s += (std::size_t)(c.at().x + c.size().width + c.size().height);
             return s;
         };
@@ -71,7 +71,7 @@ int main(int argc, char** argv)
             return sum();
         });
         measure("arrange.policy." + std::to_string(count), [&](int i) {
-            row.children[0].width_policy = ox::SizePolicy::fixed(1 + i % 2);
+            row.child_at(0).set_width_policy(ox::SizePolicy::fixed(1 + i % 2));
             ox::arrange(row, row.bounds());
             return sum();
         });

@@ -1,87 +1,189 @@
 /** @file
- * Bounded streaming logs with filtering and follow mode.
+ * Bounded read-only streaming text, selection, and tail following.
  */
 #pragma once
 #include <deque>
-#include <ox/textbox.hpp>
+#include <map>
+#include <ox/detail/width_policy.hpp>
+#include <ox/text_view.hpp>
+#include <ox/widget.hpp>
+
 namespace ox {
-/** Bounded read-only text with selection/copy, wrapping, and explicit tail following.
- */
+/** Each record owns its text and Unicode layout. Evicting a record preserves
+ * selection and scroll positions in the surviving text. */
 class LogView : public Widget {
    public:
-    /** Construction-time values; field initializers below define the defaults. */
-    struct Options {
-        /** Positive maximum retained logical log lines; older complete lines are evicted. */
-        std::size_t max_lines = 10000;
-        /** Reveal new log content at the tail when true; manual scrolling can disable
-         * following.
-         */
-        bool follow_tail = true;
-        /** Initial configuration for the embedded editor; LogView forces read-only mode. */
-        TextBox::Options editor = {};
+    using Widget::handle;
+    /** Display options shared by construction and live styling. Call refresh() after
+     * direct edits. */
+    struct Presentation {
+        /// Horizontal alignment of each visual row.
+        Align align = Align::Left;
+        /// Base style for the log surface and text.
+        Style style = {};
+        /// Patch applied to selected graphemes.
+        StylePatch selection_style = {.background = {},
+                                      .foreground = {},
+                                      .enabled = Trait::Inverse,
+                                      .disabled = {}};
+        /// Additional patch while the log owns focus.
+        StylePatch focused_style = {};
+        /// Additional patch while the log is unfocused.
+        StylePatch blurred_style = {};
+        /// Additional patch for an unfocused selection.
+        StylePatch inactive_selection_style = {};
+        /// Text displayed when the log has no records.
+        std::string placeholder;
+        /// Patch applied to the placeholder.
+        StylePatch placeholder_style = {.background = {},
+                                        .foreground = colors::bright_black,
+                                        .enabled = {},
+                                        .disabled = {}};
+        /// Show one-based logical line numbers in a fixed gutter.
+        bool line_numbers = false;
+        /// Patch applied to the line-number gutter.
+        StylePatch gutter_style = {};
+        /// Highlight the visual row containing the caret.
+        bool highlight_line = false;
+        /// Patch applied to the highlighted row.
+        StylePatch current_line_style = {};
     };
-    /** Owned read-only text editor providing selection, copying, and scrolling. */
-    TextBox editor;
-    /** Emits the count of logical lines accepted by append(), after trimming and editor
-     * update.
-     */
-    sl::Signal<void(std::size_t)> on_append;
-    /** Emits the new follow-tail flag when it changes. */
-    sl::Signal<void(bool)> on_follow;
-    /** Create a bounded read-only log following its tail with default retention. */
+    /// Initial retention, scrolling, presentation, and allocation settings.
+    struct Options {
+        /// Maximum retained logical lines. Must be positive.
+        std::size_t max_lines = 10000;
+        /// Keep the newest rows in view on append.
+        bool follow_tail = true;
+        /// Wrapping mode for each retained record.
+        TextWrap wrap = TextWrap::Word;
+        /// Initial visual configuration.
+        Presentation presentation = {};
+        /// Keyboard and pointer focus eligibility.
+        FocusPolicy focus_policy = FocusPolicy::Strong;
+        /// Horizontal allocation constraints.
+        SizePolicy width_policy = SizePolicy::flex();
+        /// Vertical allocation constraints.
+        SizePolicy height_policy = SizePolicy::flex();
+    };
+    /// Create an empty tail-following log with default settings.
     LogView();
-    /** Configure retention and tail following around an owned read-only TextBox;
-     * max_lines must be positive.
-     */
+    /// Create an empty log with the supplied retention and display settings.
     explicit LogView(Options);
-    /** Borrow retained logical log lines until append, clear, or retention changes. */
-    auto lines() const -> std::deque<std::string> const& { return lines_; }
-    /** Return the positive retained-line limit. */
+
+    /// Live visual configuration. Call refresh() after direct edits.
+    Presentation presentation;
+    /// Current visual wrapping mode.
+    auto wrap() const -> TextWrap { return wrap_; }
+    /// Reflow retained records under the new wrapping mode.
+    void set_wrap(TextWrap);
+
+    /** Read-only logical lines excluding their LF separators. Invalidated by mutation.
+     */
+    auto lines() const
+    {
+        return records_ | std::views::transform([](auto const& r) {
+                   auto line = r.layout.text();
+                   return line.substr(0, line.size() - 1);
+               });
+    }
+    /** Materialize a UTF-8 snapshot including each retained line's trailing LF. */
+    auto text() const -> std::string;
+    /// Retained UTF-8 byte count, including terminating line feeds. Constant time.
+    auto size_bytes() const -> std::size_t;
+    /// Current retention limit in logical lines.
     auto max_lines() const -> std::size_t { return max_lines_; }
-    /** Set a positive retention limit and trim oldest lines if needed; zero throws
-     * std::invalid_argument.
-     */
+    /// Change the positive retention limit and immediately evict excess oldest lines.
     void set_max_lines(std::size_t);
-    /** Return whether appended content is automatically revealed. */
+    /// Whether appended rows automatically scroll into view.
     auto follows_tail() const -> bool { return follow_tail_; }
-    /** Change tail-follow policy, reveal the tail when enabling it, and emit on_follow
-     * only on change.
-     */
+    /// Enable or pause tail following. Enabling scrolls to the end immediately.
     auto set_follow_tail(bool) -> bool;
-    /** Normalize and append logical lines, evict oldest complete lines to the retention
-     * limit, update the editor, and emit on_append.
-     */
+    /// Append UTF-8 text as LF-separated records. An unterminated final line gains an
+    /// LF.
     void append(std::string_view);
-    /** Remove all retained lines and reset the displayed document and viewport. */
+    /// Discard all records, selection and scroll position.
     void clear();
-    /** Return the embedded view's analyzed content extent in terminal cells. */
-    auto content_size() const -> Area { return editor.content_size(); }
-    /** Return the embedded view's visible terminal-cell extent. */
-    auto viewport_size() const -> Area { return editor.viewport_size(); }
-    /** Return the embedded view's clamped content offset in columns and rows. */
-    auto scroll_offset() const -> Point { return editor.scroll_offset(); }
-    /** Forward scrolling to the embedded view, which clamps and emits on_scroll only for
-     * effective state changes.
-     */
-    auto set_scroll_offset(Point at) -> bool { return editor.set_scroll_offset(at); }
-    /** Emits (offset, content extent, viewport extent) when scroll state or geometry
-     * changes; units are terminal columns and rows.
-     */
+
+    /** Selection offsets count UTF-8 bytes from the oldest retained line. */
+    auto selection() const -> std::pair<std::size_t, std::size_t>
+    { return std::minmax(anchor_, caret_); }
+    /// Byte offset of the active end of the selection.
+    auto caret() const -> std::size_t { return caret_; }
+    /// Move to a grapheme boundary, optionally extending the existing selection.
+    auto set_caret(std::size_t offset, bool extend = false) -> bool;
+    /// Select all retained text, including the final line feed.
+    auto select_all() -> bool;
+    /// Copy the selected UTF-8 text to the application clipboard.
+    auto copy() -> bool;
+
+    /// Scrollable extent in terminal cells, including the final caret row.
+    auto content_size() const -> Area;
+    /// Visible text area in cells after reserving the optional gutter.
+    auto viewport_size() const -> Area;
+    /// Current scroll origin in content coordinates.
+    auto scroll_offset() const -> Point { return scroll_; }
+    /// Clamp the requested offset. Scrolling away from the end pauses tail following.
+    auto set_scroll_offset(Point) -> bool;
+    /// Emits offset, content extent and viewport extent when they change.
     sl::Signal<void(Point, Area, Area)> on_scroll;
+    /// Emits the new tail-following state after a transition.
+    sl::Signal<void(bool)> on_follow;
+    /// Emits the number of input records after a successful append, including
+    /// evictions.
+    sl::Signal<void(std::size_t)> on_append;
+    /** Emitted after append, eviction or clear changes the retained content. */
+    sl::Signal<void()> on_change;
+
     auto measure(Area, esc::WidthPolicy = {}) const -> Area override;
-    auto get_children() -> zzz::Generator<Widget&> override { co_yield editor; }
-    auto get_children() const -> zzz::Generator<Widget const&> override
-    { co_yield editor; }
+    auto paint(Canvas) -> Cursor override;
+    auto handle(KeyEvent const&) -> EventResponse override;
+    auto handle(MousePress const&) -> EventResponse override;
+    auto handle(MouseMove const&) -> EventResponse override;
+    auto handle(MouseRelease const&) -> EventResponse override;
+    auto handle(MouseWheel const&) -> EventResponse override;
+    auto handle(esc::PasteChunk const&) -> EventResponse override
+    { return {.handled = true}; }
 
    protected:
     void on_arrange(Rect) override;
 
    private:
-    std::deque<std::string> lines_;
+    struct Record {
+        TextLayout layout;
+        // Absolute starts avoid renumbering surviving records after eviction.
+        std::size_t byte, row;
+        int width;
+    };
+    std::deque<Record> records_;
+    std::map<int, std::size_t> widths_;
     std::size_t max_lines_;
     bool follow_tail_;
-    bool updating_ = false;
-    void trim();
-    void reveal_tail();
+    TextWrap wrap_;
+    detail::OwnedWidthPolicy policy_;
+    int layout_width_ = 0;
+    Point scroll_{};
+    std::size_t caret_ = 0, anchor_ = 0;
+    std::optional<int> preferred_column_;
+    std::optional<std::tuple<Point, Area, Area>> notified_;
+    Point last_click_{};
+    std::chrono::steady_clock::time_point click_time_{};
+    int clicks_ = 0;
+    static void add_record(std::deque<Record>& records,
+                           std::map<int, std::size_t>& widths,
+                           std::string_view terminated,
+                           int width,
+                           TextWrap wrap,
+                           esc::WidthPolicy policy);
+    void trim(std::size_t count);
+    void reflow(int width, TextWrap wrap, esc::WidthPolicy policy);
+    auto gutter_width() const -> int;
+    void settle_scroll();
+    void notify_scroll();
+    void changed(Area previous, std::optional<std::size_t> appended = {});
+    auto record_at_byte(std::size_t) const -> Record const*;
+    auto position(std::size_t) const -> Point;
+    auto offset(Point content) const -> std::size_t;
+    auto hit(Point local) const -> std::size_t;
+    auto slice(std::size_t first, std::size_t last) const -> std::string;
 };
 }  // namespace ox

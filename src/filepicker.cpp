@@ -134,8 +134,8 @@ auto FilePicker::fail(std::string error) -> bool
     auto revision = ++revision_;
     state_ = FilePickerState::Error;
     error_ = std::move(error);
-    entries_.enabled = true;
-    choose.enabled = true;
+    entries_.set_enabled(true);
+    choose.set_enabled(true);
     refresh();
     auto copy = error_;
     auto lifetime = track(*this);
@@ -178,8 +178,8 @@ auto FilePicker::start(std::function<Result(std::stop_token)> job,
     pending_directory_ = std::move(path);
     state_ = phase;
     error_.clear();
-    entries_.enabled = false;
-    choose.enabled = false;
+    entries_.set_enabled(false);
+    choose.set_enabled(false);
     poll_timer_.start();
     refresh();
     on_state(phase);
@@ -192,8 +192,8 @@ auto FilePicker::cancel_loading() -> bool
     poll_timer_.stop();
     ++revision_;
     state_ = FilePickerState::Cancelled;
-    entries_.enabled = true;
-    choose.enabled = true;
+    entries_.set_enabled(true);
+    choose.set_enabled(true);
     refresh();
     on_state(state_);
     return true;
@@ -260,8 +260,8 @@ auto FilePicker::poll() -> bool
         fail(std::move(result->error));
         return true;
     }
-    entries_.enabled = true;
-    choose.enabled = true;
+    entries_.set_enabled(true);
+    choose.set_enabled(true);
     state_ = FilePickerState::Ready;
     error_.clear();
     auto lifetime = track(*this);

@@ -96,7 +96,7 @@ class Application {
 
     /** Whether a widget belongs to the visible, enabled input tree. */
     auto is_interactive(Widget const& widget) const -> bool;
-    /** Return global bounds from a fresh tree snapshot.
+    /** Return global bounds, including pending changes to the widget tree.
      * @throws std::invalid_argument The widget is outside this application.
      * @throws std::logic_error The application root no longer exists. */
     auto bounds(Widget const&) const -> Rect;
@@ -139,7 +139,18 @@ class Application {
 
    private:
     friend class EventLoop;
-    auto paint_widgets(Canvas canvas) -> Cursor;
+    friend class Widget;
+    friend class Focus;
+    auto index_of(Widget const&) const -> std::optional<std::size_t>;
+    auto index_of(LifetimeView<Widget>) const -> std::optional<std::size_t>;
+    auto accepts_input(std::size_t index, LifetimeView<Widget>) const -> bool;
+    auto find_widget(Widget const&) const -> std::optional<WidgetNode>;
+    auto can_focus(Widget const&) const -> bool;
+    void invalidate_tree();
+    void repaint_widget(Widget const&);
+    bool tree_dirty_ = true;
+    bool hover_dirty_ = true;
+    auto paint_widgets(Canvas canvas, std::span<WidgetNode const> snapshot) -> Cursor;
     std::string clipboard_text_;
     LifetimeView<Widget> head_;
     EventLoop loop_;
@@ -149,6 +160,7 @@ class Application {
     std::vector<WidgetNode> tree_;
     std::vector<WidgetNode> tree_storage_;
     std::vector<std::pair<std::size_t, LifetimeView<Widget>>> shortcuts_;
+    std::vector<LifetimeView<Widget>> overlays_;
     std::vector<LifetimeView<Widget>> attachment_storage_;
     bool attachments_current_ = false;
     bool layout_pending_ = false;
@@ -161,7 +173,7 @@ class Application {
     std::size_t capture_revision_ = 0;
 
     auto synchronize() -> EventResponse;
-    auto update_hover() -> std::pair<EventResponse, bool>;
+    auto update_hover() -> EventResponse;
     auto refresh_tree() -> bool;
     template <typename Input>
     auto route_mouse(Input event, bool select = false) -> EventResponse;

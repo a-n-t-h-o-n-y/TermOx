@@ -22,26 +22,6 @@ auto ancestry(std::span<WidgetNode const> tree, std::optional<std::size_t> targe
     return path;
 }
 
-auto ancestry(std::span<WidgetNode const> tree, LifetimeView<Widget> target)
-    -> std::vector<std::pair<std::size_t, WidgetNode>>
-{
-    auto const found = std::ranges::find(tree, target, &WidgetNode::widget);
-    return ancestry(tree, found == tree.end() ? std::optional<std::size_t>{}
-                                              : (std::size_t)(found - tree.begin()));
-}
-
-auto accepts_input(std::span<WidgetNode const> tree,
-                   std::size_t index,
-                   LifetimeView<Widget> target) -> bool
-{
-    if (!target.valid()) { return false; }
-    if (index < tree.size() && tree[index].widget == target) {
-        return tree[index].input;
-    }
-    auto const found = std::ranges::find(tree, target, &WidgetNode::widget);
-    return found != tree.end() && found->input;
-}
-
 void paint_tree(std::span<WidgetNode const> tree,
                 std::size_t index,
                 Canvas canvas,
@@ -49,8 +29,9 @@ void paint_tree(std::span<WidgetNode const> tree,
                 Cursor& cursor)
 {
     auto const& node = tree[index];
-    if (!node.widget.valid() || node.visible.size.width == 0 ||
-        node.visible.size.height == 0) {
+    auto clip = canvas.visible();
+    if (!node.widget.valid() || clip.size.width == 0 || clip.size.height == 0 ||
+        node.visible.size.width == 0 || node.visible.size.height == 0) {
         return;
     }
     node.widget.get().paint_background(canvas);
@@ -63,7 +44,7 @@ void paint_tree(std::span<WidgetNode const> tree,
     for (auto child = index + 1; child < node.end; child = tree[child].end) {
         if (!node.widget.valid()) { return; }
         if (index == 0 && tree[child].widget.valid() &&
-            tree[child].widget.get().overlay) {
+            tree[child].widget.get().overlay()) {
             continue;
         }
         auto const& bounds = tree[child].bounds;
@@ -127,13 +108,16 @@ void Application::attach_widgets()
     current.clear();
     current.reserve(tree_.size());
     auto complete = true;
-    for (auto const& node : tree_) {
+    for (std::size_t i = 0; i < tree_.size(); ++i) {
+        auto const& node = tree_[i];
         if (!node.widget.valid()) { continue; }
         auto& widget = node.widget.get();
-        widget.input_enabled_ = node.input;
+
         if (widget.application_ && widget.application_ != this) {
             throw std::logic_error{"Widget already belongs to an application"};
         }
+        widget.input_enabled_ = node.input;
+        widget.tree_index_ = i;
         complete &= widget.application_ == this;
         current.push_back(node.widget);
     }
@@ -141,28 +125,22 @@ void Application::attach_widgets()
         attachment_storage_ = std::move(current);
         return;
     }
-    auto present = std::vector<Widget*>{};
-    present.reserve(current.size());
-    for (auto const& target : current) {
-        present.push_back(&target.get());
-    }
-    std::ranges::sort(present, std::less<Widget*>{});
     for (auto const& target : attached_) {
-        if (!target.valid() ||
-            std::ranges::binary_search(present, &target.get(), std::less<Widget*>{})) {
-            continue;
-        }
-        auto& widget = target.get();
-        widget.application_ = nullptr;
-        for (auto const& entry : widget.timers_) {
+        auto* widget = target.try_get();
+        // Surviving widgets received their new indices in the pass above.
+        if (!widget || widget->application_ != this || index_of(*widget)) continue;
+        widget->application_ = nullptr;
+        for (auto const& entry : widget->timers_) {
             loop_.unwatch(entry);
         }
-        for (auto const& a : widget.animations_)
+        for (auto const& a : widget->animations_)
             loop_.unwatch(a);
     }
     attached_.swap(current);
     attachment_storage_ = std::move(current);
+    std::vector<LifetimeView<Widget>> added;
     for (auto const& target : attached_) {
+        if (!target.valid()) continue;
         auto& widget = target.get();
         if (widget.application_ == this) { continue; }
         for (auto const& timer : widget.timers_) {
@@ -172,47 +150,99 @@ void Application::attach_widgets()
             loop_.watch(a);
         widget.application_ = this;
         if (theme_.styled) layout_pending_ = true;
-        if (widget.overlay) {
-            if (widget.visible) { widget.overlay_order = ++overlay_order_; }
+        if (widget.overlay()) {
+            if (widget.visible()) {
+                widget.overlay_order_ = ++overlay_order_;
+                tree_dirty_ = true;
+            }
             layout_pending_ = true;
         }
         std::erase_if(widget.timers_,
                       [](auto const& timer) { return timer.expired(); });
-        widget.theme_changed();
+        added.push_back(target);
     }
+    for (auto const& target : added) {
+        if (auto* widget = target.try_get(); widget && widget->application_ == this)
+            widget->theme_changed();
+    }
+}
+
+void Application::invalidate_tree()
+{
+    tree_dirty_ = true;
+    loop_.request_repaint();
 }
 
 void Application::raise_overlay(Widget& widget)
 {
-    if (widget.application_ != this || !widget.overlay) {
+    if (widget.application_ != this || !widget.overlay()) {
         throw std::invalid_argument{"Not an attached overlay"};
     }
-    widget.overlay_order = ++overlay_order_;
-    request_repaint();
+    widget.overlay_order_ = ++overlay_order_;
+    invalidate_tree();
+}
+
+auto Application::index_of(Widget const& widget) const -> std::optional<std::size_t>
+{
+    auto index = widget.tree_index_;
+    if (widget.application_ == this && index < tree_.size() &&
+        tree_[index].widget.try_get() == &widget)
+        return index;
+    return {};
+}
+
+auto Application::index_of(LifetimeView<Widget> target) const
+    -> std::optional<std::size_t>
+{
+    if (auto* widget = target.try_get()) return index_of(*widget);
+    return {};
+}
+
+auto Application::accepts_input(std::size_t index, LifetimeView<Widget> target) const
+    -> bool
+{
+    if (index < tree_.size() && tree_[index].widget == target)
+        return target.valid() && tree_[index].input;
+    auto current = index_of(target);  // A callback may have moved the target.
+    return current && tree_[*current].input;
+}
+
+auto Application::find_widget(Widget const& widget) const -> std::optional<WidgetNode>
+{
+    if (!head_.valid()) return {};
+    if (!tree_dirty_) {
+        if (auto index = index_of(widget)) return tree_[*index];
+        return {};
+    }
+    // A callback can query newly added children before attachment settles.
+    auto tree = widget_tree(head_.get());
+    auto it = std::ranges::find_if(
+        tree, [&](auto const& node) { return node.widget.try_get() == &widget; });
+    if (it != tree.end()) return *it;
+    return {};
 }
 
 auto Application::bounds(Widget const& widget) const -> Rect
 {
-    if (!head_.valid()) { throw std::logic_error{"Application root unavailable"}; }
-    auto const tree = widget_tree(head_.get());
-    auto const target = track(const_cast<Widget&>(widget));
-    auto const found = std::ranges::find(tree, target, &WidgetNode::widget);
-    if (found == tree.end()) {
-        throw std::invalid_argument{"Widget outside application"};
-    }
-    return found->bounds;
+    if (!head_.valid()) throw std::logic_error{"Application root unavailable"};
+    if (auto node = find_widget(widget)) return node->bounds;
+    throw std::invalid_argument{"Widget outside application"};
 }
 
 auto Application::is_interactive(Widget const& widget) const -> bool
 {
-    if (!head_.valid()) { return false; }
-    auto const tree = widget_tree(head_.get());
-    return std::ranges::any_of(tree, [&](auto const& node) {
-        return node.input && node.widget.valid() && &node.widget.get() == &widget;
-    });
+    auto node = find_widget(widget);
+    return node && node->input;
 }
 
-auto Application::update_hover() -> std::pair<EventResponse, bool>
+auto Application::can_focus(Widget const& widget) const -> bool
+{
+    auto node = find_widget(widget);
+    return node && node->input && node->visible.size.width &&
+           node->visible.size.height && widget.focus_policy() != FocusPolicy::None;
+}
+
+auto Application::update_hover() -> EventResponse
 {
     auto const target = mouse_position_ ? hit_test(tree_, *mouse_position_)
                                         : std::optional<std::size_t>{};
@@ -222,7 +252,7 @@ auto Application::update_hover() -> std::pair<EventResponse, bool>
         index = tree_[*index].parent;
         --count;
     }
-    if (!index && count == 0) { return {{}, false}; }
+    if (!index && count == 0) { return {}; }
     auto next = std::vector<LifetimeView<Widget>>{};
     index = target;
     while (index) {
@@ -241,7 +271,7 @@ auto Application::update_hover() -> std::pair<EventResponse, bool>
     for (auto i = old.size(); i > common; --i) {
         if (old[i - 1].valid()) {
             result = combine(result, old[i - 1].get().mouse_leave());
-            if (result.quit) { return {result, true}; }
+            if (result.quit) { return result; }
         }
     }
     for (auto i = common; i < entering.size(); ++i) {
@@ -250,32 +280,41 @@ auto Application::update_hover() -> std::pair<EventResponse, bool>
             if (result.quit) { break; }
         }
     }
-    return {result, true};
+    return result;
 }
 
 auto Application::refresh_tree() -> bool
 {
-    // Keep traversal storage local: get_children() can reenter the application.
-    auto next = std::move(tree_storage_);
-    if (head_.valid()) { widget_tree(head_.get(), next); }
-    else {
-        next.clear();
-    }
-    auto const changed = next != tree_;
-    tree_.swap(next);
-    tree_storage_ = std::move(next);
-    shortcuts_.clear();
-    for (std::size_t i = 0; i < tree_.size(); ++i) {
-        if (auto* widget = tree_[i].widget.try_get(); widget && widget->shortcuts) {
-            shortcuts_.push_back({i, tree_[i].widget});
+    if (!std::exchange(tree_dirty_, false)) return false;
+    try {
+        // Keep traversal storage local: get_children() can reenter the application.
+        auto next = std::move(tree_storage_);
+        if (head_.valid()) { widget_tree(head_.get(), next); }
+        else {
+            next.clear();
         }
+        auto const changed = next != tree_;
+        tree_.swap(next);
+        tree_storage_ = std::move(next);
+        shortcuts_.clear();
+        overlays_.clear();
+        for (std::size_t i = 0; i < tree_.size(); ++i) {
+            if (auto* widget = tree_[i].widget.try_get()) {
+                if (widget->shortcuts()) shortcuts_.push_back({i, tree_[i].widget});
+                if (i && widget->overlay()) overlays_.push_back(tree_[i].widget);
+            }
+        }
+        if (changed || !attachments_current_) {
+            attachments_current_ = false;
+            attach_widgets();
+            attachments_current_ = true;
+        }
+        return changed;
     }
-    if (changed || !attachments_current_) {
-        attachments_current_ = false;
-        attach_widgets();
-        attachments_current_ = true;
+    catch (...) {
+        tree_dirty_ = true;
+        throw;
     }
-    return changed;
 }
 
 auto Application::synchronize() -> EventResponse
@@ -287,16 +326,25 @@ auto Application::synchronize() -> EventResponse
             loop_.quit(0);
             return {.quit = 0};
         }
+        if (!layout_pending_ && !tree_dirty_ && !hover_dirty_) return result;
+        hover_dirty_ = false;
         while (std::exchange(layout_pending_, false)) {
-            arrange(head_.get(), head_.get().bounds());
-            if (!head_.valid()) { break; }
-            auto overlays = widget_tree(head_.get());
-            auto extent = head_.get().size();
-            for (auto const& node : overlays) {
-                if (auto* widget = node.widget.try_get(); widget && widget->overlay) {
-                    arrange(*widget, {{}, extent});
-                }
+            try {
+                arrange(head_.get(), head_.get().bounds());
                 if (!head_.valid()) { break; }
+                result = combine(result, {.repaint = refresh_tree()});
+                if (!head_.valid()) break;
+                // Keep only overlay identities across reentrant arrangement hooks.
+                auto overlays = overlays_;
+                auto extent = head_.get().size();
+                for (auto overlay : overlays) {
+                    if (auto* widget = overlay.try_get()) arrange(*widget, {{}, extent});
+                    if (!head_.valid()) break;
+                }
+            }
+            catch (...) {
+                layout_pending_ = true;
+                throw;
             }
         }
         if (!head_.valid()) {
@@ -304,34 +352,24 @@ auto Application::synchronize() -> EventResponse
             return {.quit = 0};
         }
         result = combine(result, {.repaint = refresh_tree()});
-        if (layout_pending_) { continue; }
-        // Focus consumes the snapshot before invoking callbacks; it never retains it.
-        auto const focus_response = focus_.reconcile(tree_);
-        result = combine(result, focus_response);
-        if (focus_response.repaint || focus_response.handled || focus_response.quit) {
-            refresh_tree();
-        }
-        if (!result.quit) {
-            auto const [response, changed] = update_hover();
-            result = combine(result, response);
-            if (!result.quit && changed) {
-                result.repaint |= refresh_tree();
-                auto const focus_response = focus_.reconcile(tree_);
-                result = combine(result, focus_response);
-                if (focus_response.repaint || focus_response.handled ||
-                    focus_response.quit) {
-                    refresh_tree();
-                }
-            }
-        }
+        if (layout_pending_ || tree_dirty_) continue;
+        result = combine(result, focus_.reconcile(tree_));
+        if (result.quit) return result;
+        if (layout_pending_ || tree_dirty_) continue;
+        result = combine(result, update_hover());
+        if (result.quit) return result;
+        if (layout_pending_ || tree_dirty_) continue;
         auto captured = pointer_capture_;
-        if (captured.valid() && !accepts_input(tree_, tree_.size(), captured)) {
+        if (captured.valid() && !accepts_input(tree_.size(), captured)) {
             pointer_capture_ = {};
             ++capture_revision_;
             result = combine(result, captured.get().pointer_cancel());
         }
         if (!pointer_capture_.valid()) { pointer_capture_ = {}; }
-        if (result.quit || (!layout_pending_ && head_.valid())) { return result; }
+        if (result.quit ||
+            (!layout_pending_ && !tree_dirty_ && !hover_dirty_ && head_.valid())) {
+            return result;
+        }
     }
 }
 
@@ -339,14 +377,14 @@ auto Application::run(Terminal::Options options) -> int
 {
     if (auto code = loop_.exit_code()) { return *code; }
     auto terminal = Terminal{options};
-    return process_events(loop_, terminal, *this, [this] { return synchronize(); });
+    return process_events(loop_, terminal, *this);
 }
 
 auto Application::step(EventLoop::Clock::time_point now) -> EventResponse
 {
     auto result = synchronize();
     loop_.apply(result);
-    if (!result.quit) { result = combine(result, loop_.step(*this, now)); }
+    if (!result.quit) { result = combine(result, loop_.step<Application>(*this, now)); }
     if (!result.quit) {
         auto const response = synchronize();
         loop_.apply(response);
@@ -357,7 +395,6 @@ auto Application::step(EventLoop::Clock::time_point now) -> EventResponse
 
 auto Application::paint() -> bool
 {
-    loop_.apply(synchronize());
     return loop_.paint(*this);
 }
 void Application::post(Event event) { loop_.post(std::move(event)); }
@@ -372,11 +409,21 @@ void Application::set_theme(Theme theme)
         if (auto* widget = target.try_get(); widget && widget->application_ == this)
             widget->theme_changed();
 }
+void Application::repaint_widget(Widget const& widget)
+{
+    auto i = widget.tree_index_;
+    if (tree_dirty_ || i >= tree_.size() || tree_[i].widget.try_get() != &widget) {
+        request_repaint();
+        return;
+    }
+    auto const clip = tree_[i].visible;
+    if (clip.size.width) loop_.repaint_rows(clip.at.y, clip.at.y + clip.size.height);
+}
 void Application::request_repaint() { loop_.request_repaint(); }
 void Application::request_layout()
 {
     layout_pending_ = true;
-    loop_.request_repaint();
+    invalidate_tree();
 }
 void Application::quit(int code) { loop_.quit(code); }
 
@@ -417,6 +464,7 @@ void Application::release_pointer(Widget& widget)
 template <typename Input>
 auto Application::route_mouse(Input event, bool select) -> EventResponse
 {
+    hover_dirty_ |= mouse_position_ != event.at;
     mouse_position_ = event.at;
     auto result = synchronize();
     auto const captured = pointer_capture_;
@@ -427,14 +475,14 @@ auto Application::route_mouse(Input event, bool select) -> EventResponse
         use_capture =
             captured.valid() && (!event.button || event.button == capture_button_);
     }
-    auto const path = use_capture ? ancestry(tree_, captured)
+    auto const path = use_capture ? ancestry(tree_, index_of(captured))
                                   : ancestry(tree_, hit_test(tree_, event.at));
     auto focus_changed = false;
     if (select && !result.quit) {
         for (auto const& [index, node] : path) {
             auto const target = node.widget;
-            if (!accepts_input(tree_, index, target)) { continue; }
-            auto const policy = target.get().focus_policy;
+            if (!accepts_input(index, target)) { continue; }
+            auto const policy = target.get().focus_policy();
             if (policy == FocusPolicy::Click || policy == FocusPolicy::Strong) {
                 auto const response = focus_.set(target.get());
                 focus_changed =
@@ -449,7 +497,7 @@ auto Application::route_mouse(Input event, bool select) -> EventResponse
     auto input = EventResponse{};
     for (auto const& [index, node] : path) {
         if (result.quit) { break; }
-        if (!accepts_input(tree_, index, node.widget)) { continue; }
+        if (!accepts_input(index, node.widget)) { continue; }
         auto local = event;
         auto difference = [](int position, int origin) {
             return (int)std::clamp((std::int64_t)position - origin,
@@ -476,11 +524,11 @@ template <typename Input>
 auto Application::route_focused(Input const& event) -> EventResponse
 {
     auto result = synchronize();
-    auto const path = ancestry(tree_, focus_.get());
+    auto const path = ancestry(tree_, index_of(focus_.get()));
     auto input = EventResponse{};
     for (auto const& [index, node] : path) {
         if (result.quit) { break; }
-        if (accepts_input(tree_, index, node.widget)) {
+        if (accepts_input(index, node.widget)) {
             input = combine(input, node.widget.get().handle(event));
             if (!input.quit) { result = combine(result, synchronize()); }
             if (input.handled || input.quit) { break; }
@@ -505,8 +553,8 @@ auto Application::handle(KeyEvent const& key) -> EventResponse
     if (result.quit) { return result; }
     auto snapshot = shortcuts_;
     for (auto const& [index, target] : snapshot) {
-        if (!accepts_input(tree_, index, target)) { continue; }
-        auto callback = target.get().shortcuts;
+        if (!accepts_input(index, target)) { continue; }
+        auto callback = target.get().shortcuts();
         if (!callback) { continue; }
         auto effect = callback(key);
         result = combine(result, effect);
@@ -531,10 +579,10 @@ auto Application::handle(esc::PasteChunk const& chunk) -> EventResponse
     if (result.quit) { return result; }
     if (chunk.first) {
         paste_target_ = {};
-        auto const path = ancestry(tree_, focus_.get());
+        auto const path = ancestry(tree_, index_of(focus_.get()));
         for (auto const& [index, node] : path) {
             auto const target = node.widget;
-            if (accepts_input(tree_, index, target)) {
+            if (accepts_input(index, target)) {
                 auto const response = target.get().handle(chunk);
                 result = combine(result, response);
                 if (response.handled && !chunk.last && !chunk.aborted) {
@@ -549,7 +597,7 @@ auto Application::handle(esc::PasteChunk const& chunk) -> EventResponse
     else {
         auto target = paste_target_;
         if (chunk.last || chunk.aborted) { paste_target_ = {}; }
-        if (accepts_input(tree_, tree_.size(), target)) {
+        if (accepts_input(tree_.size(), target)) {
             auto const response = target.get().handle(chunk);
             result = combine(result, response);
             if (!response.quit) { result = combine(result, synchronize()); }
@@ -565,28 +613,69 @@ auto Application::handle(esc::Resize const& event) -> EventResponse
 {
     if (!head_.valid()) { return {.quit = 0}; }
     arrange(head_.get(), {{0, 0}, event.size});
-    layout_pending_ = true;
+    request_layout();
     return combine({.handled = true, .repaint = true}, synchronize());
+}
+
+auto EventLoop::step(Application& app, Clock::time_point now) -> EventResponse
+{
+    if (this != &app.loop_)
+        throw std::invalid_argument{"Application belongs to another loop"};
+    return app.step(now);
 }
 
 auto EventLoop::paint(Application& app) -> bool
 {
+    if (this != &app.loop_)
+        throw std::invalid_argument{"Application belongs to another loop"};
+    apply(app.synchronize());
     if (!repaint_ || exit_code_) return false;
     repaint_ = false;
-    screen.clear(app.theme_.styled ? theme_style({}, app.theme_) : Style{});
-    cursor = app.paint_widgets(Canvas{screen});
+    auto rows = std::move(dirty_rows_);
+    dirty_rows_.clear();
+    try {
+        auto snapshot = app.tree_;  // Paint hooks may reenter routing.
+        auto canvas = Canvas{screen};
+        auto style = app.theme_.styled ? theme_style({}, app.theme_) : Style{};
+        if (rows.empty() || painted_frame_ != screen.identity_) {
+            screen.clear(style);
+            cursor = app.paint_widgets(canvas, snapshot);
+        }
+        else {
+            for (auto [first, end] : rows) {
+                first = std::min(first, screen.size().height);
+                end = std::min(end, screen.size().height);
+                screen.clear_rows(first, end, style);
+                auto band =
+                    canvas.clipped({{0, first}, {screen.size().width, end - first}});
+                auto next = app.paint_widgets(band, snapshot);
+                if (next || (cursor && cursor->y >= first && cursor->y < end))
+                    cursor = next;
+            }
+        }
+        painted_frame_ = screen.identity_;
+    }
+    catch (...) {
+        request_repaint();
+        throw;
+    }
+    if (dirty_rows_.empty()) {
+        rows.clear();
+        dirty_rows_.swap(rows);
+    }
     return true;
 }
 
 auto Application::paint(Canvas canvas) -> Cursor
 {
     if (theme_.styled) fill(canvas, theme_style({}, theme_));
-    return paint_widgets(canvas);
+    auto snapshot = tree_;
+    return paint_widgets(canvas, snapshot);
 }
 
-auto Application::paint_widgets(Canvas canvas) -> Cursor
+auto Application::paint_widgets(Canvas canvas, std::span<WidgetNode const> snapshot)
+    -> Cursor
 {
-    auto const snapshot = tree_;
     auto cursor = Cursor{};
     if (!snapshot.empty()) {
         paint_tree(snapshot, 0, canvas, focus_.get(), cursor);
@@ -594,7 +683,7 @@ auto Application::paint_widgets(Canvas canvas) -> Cursor
              child = snapshot[child].end) {
             if (!snapshot[0].widget.valid()) { break; }
             if (snapshot[child].widget.valid() &&
-                snapshot[child].widget.get().overlay) {
+                snapshot[child].widget.get().overlay()) {
                 auto bounds = snapshot[child].bounds;
                 paint_tree(snapshot, child, canvas.subcanvas(bounds.at, bounds.size),
                            focus_.get(), cursor);

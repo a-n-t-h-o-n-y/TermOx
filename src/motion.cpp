@@ -65,7 +65,7 @@ Animation::Animation(Widget& widget, double v) : state_{std::make_shared<State>(
     state_->eligible = [lifetime] {
         auto* w = lifetime.try_get();
         // Application synchronizes inherited visibility/input state before ticking.
-        return w && w->visible && w->is_enabled();
+        return w && w->visible() && w->is_enabled();
     };
     state_->policy = [lifetime] {
         auto* w = lifetime.try_get();

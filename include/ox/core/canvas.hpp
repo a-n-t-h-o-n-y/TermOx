@@ -26,6 +26,8 @@ class Canvas {
      * the same address.
      */
     explicit Canvas(Frame& frame);
+    /** Narrow the local clip while preserving the view origin and logical size. */
+    auto clipped(Rect local) const -> Canvas;
     /** Borrow a positioned view, inheriting frame clipping; negative size and
      * overflowing coordinates are rejected.
      */

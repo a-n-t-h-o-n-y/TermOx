@@ -87,7 +87,7 @@ ComboBox::ComboBox(Options x)
       button{{.label = {.text = "▾"}}},
       popup{ListView{}}
 {
-    popup.modal = false;
+    popup.set_modal(false);
     popup.anchor = track(static_cast<Widget&>(editor));
     popup.placement = PopupPlacement::Below;
     popup.child.role = Surface::Raised;

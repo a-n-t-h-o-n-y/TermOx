@@ -31,7 +31,7 @@ TEST(slider_keyboard_pointer_capture_and_disabled_state)
     ASSERT(slider.value() == 10);
     app.dispatch(MouseRelease{.at = {50, 0}, .button = MouseButton::Left});
     ASSERT(!slider.is_pointer_captured());
-    slider.enabled = false;
+    slider.set_enabled(false);
     app.step();
     ASSERT(!slider.handle(KeyEvent{.key = KeyCode::Home}).handled);
     ASSERT(slider.value() == 10 && changes == 3);
@@ -153,41 +153,42 @@ TEST(tree_multiple_selection_survives_unrelated_expansion)
 }
 TEST(log_bounded_records_readonly_and_following)
 {
-    auto log = LogView{{.max_lines = 3, .editor = {.wrap = TextWrap::None}}};
+    auto log = LogView{{.max_lines = 3, .wrap = TextWrap::None}};
     arrange(log, {{}, {12, 2}});
     log.append("one\ntwo");
     log.append("three\nfour\n");
     ASSERT(log.lines().size() == 3);
-    ASSERT(log.editor.text() == "two\nthree\nfour\n");
-    ASSERT(log.editor.read_only);
-    ASSERT(!log.editor.editor().can_undo());
+    ASSERT(log.text() == "two\nthree\nfour\n");
+    auto retained = log.text();
+    log.handle(KeyEvent{.text = U"read only"});
+    ASSERT(log.text() == retained);
     log.set_follow_tail(false);
-    log.editor.set_scroll_offset({0, 0});
+    log.set_scroll_offset({0, 0});
     log.append("five");
-    ASSERT(log.editor.scroll_offset().y == 0 && !log.follows_tail());
+    ASSERT(log.scroll_offset().y == 0 && !log.follows_tail());
     log.set_follow_tail(true);
-    ASSERT(log.editor.scroll_offset().y > 0);
+    ASSERT(log.scroll_offset().y > 0);
     log.set_max_lines(1);
-    ASSERT(log.editor.text() == "five\n");
+    ASSERT(log.text() == "five\n");
     log.clear();
-    ASSERT(log.lines().empty() && log.editor.text().empty());
+    ASSERT(log.lines().empty() && log.text().empty());
     ASSERT_THROWS(log.set_max_lines(0), std::invalid_argument);
     ASSERT_THROWS(log.append("bad\x1b"), std::invalid_argument);
     ASSERT(log.lines().empty());
 }
 TEST(log_user_scrolling_pauses_follow_and_preserves_selection)
 {
-    auto log = LogView{{.max_lines = 10, .editor = {.wrap = TextWrap::None}}};
+    auto log = LogView{{.max_lines = 10, .wrap = TextWrap::None}};
     arrange(log, {{}, {10, 2}});
     log.append("one\ntwo\nthree\nfour");
-    log.editor.set_scroll_offset({0, 0});
+    log.set_scroll_offset({0, 0});
     ASSERT(!log.follows_tail());
-    log.editor.set_caret(0);
-    log.editor.set_caret(3, true);
+    log.set_caret(0);
+    log.set_caret(3, true);
     log.append("five");
     ASSERT(
-        (log.editor.editor().selection() == std::pair<std::size_t, std::size_t>{0, 3}));
-    ASSERT(log.editor.scroll_offset().y == 0);
+        (log.selection() == std::pair<std::size_t, std::size_t>{0, 3}));
+    ASSERT(log.scroll_offset().y == 0);
 }
 TEST(split_layout_drag_resize_and_minimum_constraints)
 {
@@ -351,7 +352,7 @@ TEST(file_picker_browsing_filter_open_save_and_directory_modes)
 TEST(composite_callbacks_may_destroy_the_owner)
 {
     auto log = std::make_unique<LogView>();
-    log->editor.on_change.connect([&](auto const&) { log.reset(); });
+    log->on_change.connect([&] { log.reset(); });
     log->append("line");
     ASSERT(!log);
     auto tree = std::make_unique<TreeView>(
@@ -399,17 +400,17 @@ TEST(tree_replacement_clears_selection_and_log_trimming_retains_offsets)
     ASSERT(tree.selected_paths().empty());
     ASSERT(!tree.current_path());
     auto log = LogView{
-        {.max_lines = 3, .follow_tail = false, .editor = {.wrap = TextWrap::None}}};
+        {.max_lines = 3, .follow_tail = false, .wrap = TextWrap::None}};
     arrange(log, {{}, {10, 1}});
     log.append("one\ntwo\nthree");
-    log.editor.set_caret(4);
-    log.editor.set_caret(7, true);
-    log.editor.set_scroll_offset({0, 1});
+    log.set_caret(4);
+    log.set_caret(7, true);
+    log.set_scroll_offset({0, 1});
     log.append("four");
-    ASSERT(log.editor.text() == "two\nthree\nfour\n");
+    ASSERT(log.text() == "two\nthree\nfour\n");
     ASSERT(
-        (log.editor.editor().selection() == std::pair<std::size_t, std::size_t>{0, 3}));
-    ASSERT(log.editor.scroll_offset().y == 0);
+        (log.selection() == std::pair<std::size_t, std::size_t>{0, 3}));
+    ASSERT(log.scroll_offset().y == 0);
 }
 TEST(file_picker_unusual_names_and_filter_lifetime)
 {
@@ -453,7 +454,7 @@ TEST(spinner_timer_follows_moves_and_respects_disabled_widgets)
     auto after = Frame{{1, 1}};
     spinner.paint(Canvas{after});
     ASSERT((before[Point{0, 0}].text != after[Point{0, 0}].text));
-    spinner.enabled = false;
+    spinner.set_enabled(false);
     app.step(time + std::chrono::milliseconds{50});
     auto disabled = Frame{{1, 1}};
     spinner.paint(Canvas{disabled});
@@ -732,17 +733,17 @@ TEST(tree_selection_follows_a_move_during_expansion)
 TEST(log_capacity_trimming_preserves_paused_viewport_and_selection)
 {
     auto log = LogView{
-        {.max_lines = 10, .follow_tail = false, .editor = {.wrap = TextWrap::None}}};
+        {.max_lines = 10, .follow_tail = false, .wrap = TextWrap::None}};
     arrange(log, {{}, {4, 1}});
     log.append("zero-long\none-long\ntwo-long\nthree-long\nfour-long");
-    log.editor.set_caret(19);
-    log.editor.set_caret(22, true);
+    log.set_caret(19);
+    log.set_caret(22, true);
     log.set_scroll_offset({2, 3});
     log.set_max_lines(3);
-    ASSERT(log.editor.text() == "two-long\nthree-long\nfour-long\n");
+    ASSERT(log.text() == "two-long\nthree-long\nfour-long\n");
     ASSERT((log.scroll_offset() == Point{2, 1}));
     ASSERT(
-        (log.editor.editor().selection() == std::pair<std::size_t, std::size_t>{0, 3}));
+        (log.selection() == std::pair<std::size_t, std::size_t>{0, 3}));
     ASSERT(!log.follows_tail());
     log.set_max_lines(1);
     ASSERT((log.scroll_offset() == Point{2, 0}));
@@ -752,7 +753,7 @@ TEST(log_capacity_trimming_counts_wrapped_unicode_rows_after_resize)
 {
     for (auto wrap : {TextWrap::Word, TextWrap::Any}) {
         auto log =
-            LogView{{.max_lines = 10, .follow_tail = false, .editor = {.wrap = wrap}}};
+            LogView{{.max_lines = 10, .follow_tail = false, .wrap = wrap}};
         arrange(log, {{}, {8, 1}});
         log.append("界界界界\nsecond\nthird\nfourth");
         arrange(log, {{}, {4, 1}});
@@ -762,14 +763,14 @@ TEST(log_capacity_trimming_counts_wrapped_unicode_rows_after_resize)
         log.set_scroll_offset({0, rows + 1});
         log.set_max_lines(3);
         ASSERT(log.scroll_offset().y == 1);
-        ASSERT(log.editor.text() == "second\nthird\nfourth\n");
+        ASSERT(log.text() == "second\nthird\nfourth\n");
         ASSERT(!log.follows_tail());
     }
 }
 
 TEST(log_capacity_trimming_keeps_tail_following_and_allows_owner_destruction)
 {
-    auto log = LogView{{.max_lines = 10, .editor = {.wrap = TextWrap::None}}};
+    auto log = LogView{{.max_lines = 10, .wrap = TextWrap::None}};
     arrange(log, {{}, {10, 1}});
     log.append("zero\none\ntwo\nthree\nfour");
     log.set_max_lines(2);
@@ -778,7 +779,7 @@ TEST(log_capacity_trimming_keeps_tail_following_and_allows_owner_destruction)
            log.content_size().height - log.viewport_size().height);
     auto owned = std::make_unique<LogView>(LogView::Options{.follow_tail = false});
     owned->append("zero\none\ntwo");
-    owned->editor.on_change.connect([&](auto const&) { owned.reset(); });
+    owned->on_change.connect([&] { owned.reset(); });
     owned->set_max_lines(1);
     ASSERT(!owned);
 }

@@ -54,7 +54,7 @@ class Tabs : public Widget {
     void set_labels(std::vector<std::string> labels)
     {
         std::size_t count = 0;
-        detail::for_each_child(pages.children, [&](Widget const&) { ++count; });
+        detail::for_each_child(pages.child_storage(), [&](Widget const&) { ++count; });
         if (labels.size() != count) {
             throw std::invalid_argument{"Tab labels/page count"};
         }

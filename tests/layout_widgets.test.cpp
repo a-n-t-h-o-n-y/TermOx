@@ -36,19 +36,18 @@ TEST(row_adapts_tuple_children_and_notifies_with_previous_sizes)
 TEST(column_adapts_dynamic_children_and_filters_inactive_policies)
 {
     auto column = Column<std::vector<Probe>>{};
-    column.children.emplace_back(SizePolicy::flex(), SizePolicy::fixed(2));
-    column.children.emplace_back(SizePolicy{-1, -2, -3});
-    column.children.back().visible = false;
-    column.children.emplace_back();
+    column.emplace_child(SizePolicy::flex(), SizePolicy::fixed(2));
+    column.emplace_child(SizePolicy{-1, -2, -3}).set_visible(false);
+    column.emplace_child();
     arrange(column, {column.at(), {5, 8}});
-    ASSERT((column.children[0].size() == Area{5, 2}));
-    ASSERT((column.children[2].at() == Point{0, 2}));
-    ASSERT((column.children[2].size() == Area{5, 6}));
-    ASSERT(column.children[1].old_sizes.empty());
-    column.children[0].visible = false;
+    ASSERT((column.child_at(0).size() == Area{5, 2}));
+    ASSERT((column.child_at(2).at() == Point{0, 2}));
+    ASSERT((column.child_at(2).size() == Area{5, 6}));
+    ASSERT(column.child_at(1).old_sizes.empty());
+    column.child_at(0).set_visible(false);
     arrange(column, column.bounds());
-    ASSERT((column.children[2].at() == Point{0, 0}));
-    ASSERT((column.children[2].size() == Area{5, 8}));
+    ASSERT((column.child_at(2).at() == Point{0, 0}));
+    ASSERT((column.child_at(2).size() == Area{5, 8}));
 }
 
 TEST(nested_layouts_refresh_even_when_parent_size_is_unchanged)
@@ -58,7 +57,7 @@ TEST(nested_layouts_refresh_even_when_parent_size_is_unchanged)
     arrange(head, {head.at(), {9, 5}});
     auto& row = get_child<0>(head);
     ASSERT((get_child<0>(row).size() == Area{5, 4}));
-    get_child<0>(row).width_policy = SizePolicy::fixed(2);
+    get_child<0>(row).set_width_policy(SizePolicy::fixed(2));
     arrange(head, head.bounds());
     ASSERT((get_child<0>(row).size() == Area{2, 4}));
     ASSERT((get_child<1>(row).at() == Point{2, 0}));
@@ -71,7 +70,7 @@ TEST(layout_validation_precedes_changes_to_child_geometry)
     ASSERT_THROWS((arrange(row, {row.at(), {8, 3}})), std::invalid_argument);
     ASSERT((get_child<0>(row).size() == Area{0, 0}));
     ASSERT(get_child<0>(row).old_sizes.empty());
-    get_child<1>(row).width_policy = SizePolicy::flex();
+    get_child<1>(row).set_width_policy(SizePolicy::flex());
     ASSERT_THROWS((arrange(row, {row.at(), {-1, 3}})), std::invalid_argument);
     ASSERT(get_child<0>(row).old_sizes.empty());
 }
@@ -111,14 +110,14 @@ TEST(layout_refresh_handles_arrays_lists_empty_tuples_and_const_child_access)
     auto row = Row{std::array{Probe{SizePolicy::fixed(1)}, Probe{}}};
     arrange(row, {{}, {6, 2}});
     ASSERT((get_child<1>(std::as_const(row)).size() == Area{5, 2}));
-    get_child<0>(row).width_policy = SizePolicy::fixed(3);
+    get_child<0>(row).set_width_policy(SizePolicy::fixed(3));
     row.refresh();
     ASSERT((get_child<1>(row).at() == Point{3, 0}));
     auto column = Column<std::list<Probe>>{};
-    column.children.emplace_back();
-    column.children.emplace_back();
+    column.emplace_child();
+    column.emplace_child();
     arrange(column, {{}, {2, 5}});
-    ASSERT((column.children.front().size() == Area{2, 3}));
+    ASSERT((std::as_const(column).child_at(0).size() == Area{2, 3}));
     auto empty = Row{std::tuple<>{}};
     arrange(empty, {{}, {2, 3}});
     int count = 0;
@@ -135,40 +134,40 @@ TEST(layout_refresh_handles_arrays_lists_empty_tuples_and_const_child_access)
 TEST(layout_reentrant_refresh_replans_after_child_growth_and_policy_changes)
 {
     auto row = Row<std::vector<LayoutHook>>{};
-    row.children.emplace_back();
-    row.children.emplace_back();
+    row.emplace_child();
+    row.emplace_child();
     bool changed = false;
-    row.children[0].action = [&] {
+    row.child_at(0).action = [&] {
         if (std::exchange(changed, true)) { return; }
-        row.children.emplace_back();  // Relocates both existing children.
-        row.children[0].width_policy = SizePolicy::fixed(2);
+        row.emplace_child();  // Relocates both existing children.
+        row.child_at(0).set_width_policy(SizePolicy::fixed(2));
         row.refresh();
     };
     arrange(row, {{}, {10, 2}});
-    ASSERT(row.children.size() == 3);
-    ASSERT((row.children[0].size() == Area{2, 2}));
-    ASSERT((row.children[1].bounds() == Rect{{2, 0}, {4, 2}}));
-    ASSERT((row.children[2].bounds() == Rect{{6, 0}, {4, 2}}));
-    ASSERT(row.children[1].arrangements == 1 && row.children[2].arrangements == 1);
-    row.children[0].action = [&] { row.refresh(); };  // Redundant requests must settle.
+    ASSERT(row.child_storage().size() == 3);
+    ASSERT((row.child_at(0).size() == Area{2, 2}));
+    ASSERT((row.child_at(1).bounds() == Rect{{2, 0}, {4, 2}}));
+    ASSERT((row.child_at(2).bounds() == Rect{{6, 0}, {4, 2}}));
+    ASSERT(row.child_at(1).arrangements == 1 && row.child_at(2).arrangements == 1);
+    row.child_at(0).action = [&] { row.refresh(); };  // Redundant requests must settle.
     row.refresh();
-    ASSERT(row.children[1].arrangements == 2);
+    ASSERT(row.child_at(1).arrangements == 2);
 }
 
 TEST(layout_callbacks_can_remove_children_without_dereferencing_stale_targets)
 {
     auto row = Row<std::vector<LayoutHook>>{};
-    row.children.resize(3);
+    row.edit_children([&](auto& children) { children.resize(3); });
     bool changed = false;
-    row.children[0].action = [&] {
+    row.child_at(0).action = [&] {
         if (std::exchange(changed, true)) { return; }
-        row.children.erase(row.children.begin() + 1);
+        row.edit_children([&](auto& children) { children.erase(children.begin() + 1); });
         row.refresh();
     };
     arrange(row, {{}, {10, 1}});
-    ASSERT(row.children.size() == 2);
-    ASSERT((row.children[1].bounds() == Rect{{5, 0}, {5, 1}}));
-    ASSERT(row.children[1].arrangements == 1);
+    ASSERT(row.child_storage().size() == 2);
+    ASSERT((row.child_at(1).bounds() == Rect{{5, 0}, {5, 1}}));
+    ASSERT(row.child_at(1).arrangements == 1);
 }
 
 TEST(layout_callbacks_can_move_or_destroy_the_parent)
@@ -182,8 +181,8 @@ TEST(layout_callbacks_can_move_or_destroy_the_parent)
     destination.refresh();
     ASSERT(get_child<1>(destination).arrangements == 2);
     auto owner = std::make_unique<Row<std::vector<LayoutHook>>>();
-    owner->children.emplace_back();
-    owner->children[0].action = [&] { owner.reset(); };
+    owner->emplace_child();
+    owner->child_at(0).action = [&] { owner.reset(); };
     arrange(*owner, {{}, {4, 2}});
     ASSERT(!owner);
     auto sliced_row = Row{LayoutHook{}, LayoutHook{}};
@@ -205,24 +204,38 @@ TEST(layout_throwing_callbacks_reset_arrangement_state_for_recovery)
     ASSERT((get_child<1>(throwing).bounds() == Rect{{4, 0}, {4, 2}}));
 }
 
-TEST(layout_refresh_schedules_application_paint_after_dynamic_child_edits)
+TEST(dynamic_child_edits_automatically_schedule_layout_and_paint)
 {
     auto row = Row<std::vector<Label>>{};
-    row.children.emplace_back("a");
+    row.emplace_child("a");
     arrange(row, {{}, {4, 1}});
     auto app = Application{row};
     app.dispatch(esc::Resize{row.size()});
     app.paint();
-    row.children.emplace_back("b");
-    row.refresh();
+    row.emplace_child("b");
     ASSERT(app.loop().needs_repaint());
     ASSERT(app.paint());
     ASSERT((app.loop().screen[Point{0, 0}].text == U"a"));
     ASSERT((app.loop().screen[Point{2, 0}].text == U"b"));
-    row.children.front().visible = false;
-    row.refresh();
+    row.child_at(0).set_visible(false);
     app.paint();
     ASSERT((app.loop().screen[Point{1, 0}].text == U"b"));
+}
+
+TEST(replacing_an_attached_child_arranges_and_attaches_the_new_identity)
+{
+    auto row = Row{Label{"old"}, Label{"end"}};
+    Application app{row};
+    app.dispatch(esc::Resize{{8, 1}});
+    app.paint();
+    auto& field = get_child<0>(row);
+    auto previous = track(field);
+    field = Label{"new"};
+    field.set_width_policy(SizePolicy::fixed(3));
+    ASSERT(app.paint());
+    ASSERT(!previous.valid() && app.is_interactive(field));
+    ASSERT((field.size() == Area{3, 1}));
+    ASSERT((app.loop().screen[Point{0, 0}].text == U"n"));
 }
 
 TEST(layout_refresh_settles_after_a_child_is_moved_out_without_replacing_its_slot)

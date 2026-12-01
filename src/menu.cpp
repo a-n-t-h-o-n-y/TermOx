@@ -36,10 +36,10 @@ Menu::Menu(std::vector<MenuItem> items) : ListView{}
 {
     role = Surface::Raised;
     auto lifetime = track(*this);
-    shortcuts = [lifetime](KeyEvent const& e) {
+    set_shortcuts([lifetime](KeyEvent const& e) {
         auto* self = lifetime.try_get();
         return self ? self->handle_command(e) : EventResponse{};
-    };
+    });
     set_items(std::move(items));
     Connection{.signal = on_activate, .slot = [](std::size_t row, Menu& menu) {
                    menu.activate_item(row);
@@ -83,7 +83,7 @@ void Menu::refresh()
 }
 auto Menu::handle_command(KeyEvent const& event) -> EventResponse
 {
-    if (!enabled || event.action != KeyAction::Press) { return {}; }
+    if (!enabled() || event.action != KeyAction::Press) { return {}; }
     auto path = std::vector<std::size_t>{};
     auto found = std::shared_ptr<Command>{};
     auto search = [&](auto& recurse, std::span<MenuItem const> items) -> bool {
@@ -119,7 +119,7 @@ void Menu::activate_item(std::size_t row)
     }
     if (!entries_[row].children.empty()) {
         auto popup = std::make_unique<Popup<Menu>>(Menu{entries_[row].children});
-        popup->modal = false;
+        popup->set_modal(false);
         popup->placement = PopupPlacement::Right;
         popup->anchor = track(static_cast<Widget&>(*this));
         popup->offset = {0, (int)row - scroll_offset().y};
@@ -252,10 +252,10 @@ MenuBar::MenuBar(std::vector<MenuGroup> groups)
     : Widget{FocusPolicy::Strong, SizePolicy::flex(), SizePolicy::fixed(1)}
 {
     auto lifetime = track(*this);
-    shortcuts = [lifetime](KeyEvent const& event) {
+    set_shortcuts([lifetime](KeyEvent const& event) {
         auto* self = lifetime.try_get();
         return self ? self->handle_shortcut(event) : EventResponse{};
-    };
+    });
     buttons_.reserve(groups.size());
     popups_.reserve(groups.size());
     for (std::size_t i = 0; i < groups.size(); ++i) {
@@ -265,9 +265,9 @@ MenuBar::MenuBar(std::vector<MenuGroup> groups)
         auto& popup = popups_.emplace_back(Menu{std::move(groups[i].items)});
         popup.anchor = track(static_cast<Widget&>(button));
         popup.placement = PopupPlacement::Below;
-        auto bindings = popup.shortcuts;
+        auto bindings = popup.shortcuts();
         auto owner = track(*this);
-        popup.shortcuts = [owner, bindings](KeyEvent const& event) {
+        popup.set_shortcuts([owner, bindings](KeyEvent const& event) {
             if (auto* bar = owner.try_get()) {
                 if (event.matches(KeyCode::F10, {}, KeyAction::Press)) {
                     bar->close();
@@ -277,7 +277,7 @@ MenuBar::MenuBar(std::vector<MenuGroup> groups)
                 if (effect.handled) { return effect; }
             }
             return bindings ? bindings(event) : EventResponse{};
-        };
+        });
         Connection{.signal = button.on_activate,
                    .slot = [i](MenuBar& bar) { bar.open(i); }}(*this);
         Connection{.signal = popup.child.on_back, .slot = [i](MenuBar& bar) {

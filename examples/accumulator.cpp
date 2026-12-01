@@ -58,9 +58,9 @@ class NumberPad : public Grid<NumberButton> {
     {
         auto i = 1;
         for (auto y = 0; y < height; ++y) {
-            auto& row = this->children.emplace_back();
+            auto& row = this->emplace_child();
             for (auto x = 0; x < width; ++x) {
-                auto& child = row.children.emplace_back(i);
+                auto& child = row.emplace_child(i);
                 Connection{.signal = child.on_activate,
                            .slot = [i](auto& parent) { parent.on_activate(i); }}(*this);
                 i += i;

@@ -741,17 +741,17 @@ auto make_page(Kind kind)
     };
     auto& [scene, actions, parameters, help] = page.children;
     auto& [pause, step, reset, select, status] = actions.children;
-    actions.height_policy = SizePolicy::fixed(1);
-    actions.gap = 1;
-    parameters.height_policy = SizePolicy::fixed(1);
-    parameters.gap = 1;
-    pause.width_policy = SizePolicy::fixed(10);
-    step.width_policy = SizePolicy::fixed(8);
-    reset.width_policy = SizePolicy::fixed(9);
-    select.width_policy = SizePolicy::fixed(16);
-    get_child<0>(parameters).width_policy = SizePolicy::fixed(7);
-    get_child<2>(parameters).width_policy = SizePolicy::fixed(8);
-    get_child<4>(parameters).width_policy = SizePolicy::fixed(6);
+    actions.set_height_policy(SizePolicy::fixed(1));
+    actions.set_gap(1);
+    parameters.set_height_policy(SizePolicy::fixed(1));
+    parameters.set_gap(1);
+    pause.set_width_policy(SizePolicy::fixed(10));
+    step.set_width_policy(SizePolicy::fixed(8));
+    reset.set_width_policy(SizePolicy::fixed(9));
+    select.set_width_policy(SizePolicy::fixed(16));
+    get_child<0>(parameters).set_width_policy(SizePolicy::fixed(7));
+    get_child<2>(parameters).set_width_policy(SizePolicy::fixed(8));
+    get_child<4>(parameters).set_width_policy(SizePolicy::fixed(6));
     status.set_text(scene.description());
     get_child<3>(parameters).set_value(scene.knobs[1]);
     get_child<5>(parameters).set_value(scene.knobs[2]);
@@ -1046,7 +1046,7 @@ try {
                                 make_page(Kind::Loom), make_page(Kind::Flock)},
                      std::vector<std::string>{"Orbit", "Bloom", "Loom", "Flock"}};
     root.show_separator = false;
-    root.focus_policy = FocusPolicy::Click;
+    root.set_focus_policy(FocusPolicy::Click);
     root.selected_style = {.background = RGB{0x163342},
                            .foreground = RGB{0x9ce8da},
                            .enabled = Trait::Bold,

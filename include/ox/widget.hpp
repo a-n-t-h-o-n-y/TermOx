@@ -60,40 +60,46 @@ enum class FocusPolicy : std::uint8_t {
  */
 class Widget {
    public:
-    /** How this widget can acquire focus; changing it is observed during tree
-     * synchronization.
-     */
-    FocusPolicy focus_policy;
-    /** Horizontal allocation bounds and flexibility; call refresh() after direct
-     * layout-policy changes.
-     */
-    SizePolicy width_policy;
-    /** Vertical allocation bounds and flexibility; call refresh() after direct
-     * layout-policy changes.
-     */
-    SizePolicy height_policy;
-    /** False hides this widget and its descendants from painting and input. */
-    bool visible = true;
-    /** False excludes this subtree from input, focus, and widget-timer callbacks; it
-     * remains visible.
-     */
-    bool enabled = true;
-    /** Root-layer child: bounds are global and inherited parent clipping is bypassed.
-     */
-    bool overlay = false;
-    /** While visible, input/focus are confined to this subtree. */
-    bool modal = false;
-    /** Overlay stacking key; bring_to_front() raises an attached overlay without manual
-     * bookkeeping.
-     */
-    std::size_t overlay_order = 0;
-    /** Optional application-wide bindings. Current input/modal eligibility applies. */
-    std::function<EventResponse(KeyEvent const&)> shortcuts = {};
-    /** Return effective input eligibility when attached, including disabled ancestors
-     * and modal restrictions.
-     */
+    /** Local configuration. Setters schedule the affected layout or routing work. */
+    auto focus_policy() const -> FocusPolicy { return focus_policy_; }
+    /// Width constraints used by the parent layout.
+    auto width_policy() const -> SizePolicy { return width_policy_; }
+    /// Height constraints used by the parent layout.
+    auto height_policy() const -> SizePolicy { return height_policy_; }
+    /// Local visibility flag. Hidden ancestors also suppress painting and input.
+    auto visible() const -> bool { return visible_; }
+    /// Local input flag. Use is_enabled() for effective eligibility.
+    auto enabled() const -> bool { return enabled_; }
+    /// Whether the widget participates in the screen-space overlay layer.
+    auto overlay() const -> bool { return overlay_; }
+    /// Whether this overlay restricts input to its subtree when active.
+    auto modal() const -> bool { return modal_; }
+    /// Stacking order assigned when the application attaches or raises an overlay.
+    auto overlay_order() const -> std::size_t { return overlay_order_; }
+    /// Application-level key callback; return handled to consume the key.
+    using ShortcutHandler = std::function<EventResponse(KeyEvent const&)>;
+    /// Borrow the installed key callback, which may be empty.
+    auto shortcuts() const -> ShortcutHandler const& { return shortcuts_; }
+    /// Change focus eligibility and schedule reconciliation.
+    void set_focus_policy(FocusPolicy);
+    /// Change horizontal allocation constraints and schedule layout.
+    void set_width_policy(SizePolicy);
+    /// Change vertical allocation constraints and schedule layout.
+    void set_height_policy(SizePolicy);
+    /// Show or hide this subtree and schedule layout.
+    void set_visible(bool);
+    /// Change local input eligibility and schedule a repaint.
+    void set_enabled(bool);
+    /// Change whether this widget uses screen-space overlay geometry.
+    void set_overlay(bool);
+    /// Change whether the active overlay restricts input.
+    void set_modal(bool);
+    /// Replace the shortcut handler. Pass an empty function to remove it.
+    void set_shortcuts(ShortcutHandler);
+
+    /** Effective eligibility includes ancestors and the active modal scope. */
     auto is_enabled() const -> bool
-    { return enabled && (!application_ || input_enabled_); }
+    { return enabled_ && (!application_ || input_enabled_); }
     /** Patch applied by appearance() when this widget is effectively disabled. */
     StylePatch disabled_style = {.background = {},
                                  .foreground = {},
@@ -249,6 +255,9 @@ class Widget {
      */
     void bring_to_front();
 
+    /** Call after changing the children exposed by a custom composite. */
+    virtual void children_changed() { request_layout(); }
+
     /** Enumerate borrowed immediate children in paint order; the default yields none. */
     virtual auto get_children() -> zzz::Generator<Widget&>
     { return zzz::Generator<Widget&>{nullptr}; }
@@ -265,7 +274,8 @@ class Widget {
     /** Geometry is already updated; use arrange() on children. */
     virtual void on_arrange(Rect /* previous */) {}
 
-    /** Schedule painting after a direct widget mutation, if attached. */
+    /** Repaint the screen rows this attached widget occupies, including overlapping
+     * layers. */
     void request_repaint();
     /** Schedule layout and repaint through the attached application; detached widgets do
      * nothing.
@@ -282,6 +292,17 @@ class Widget {
     friend void arrange(Widget&, Rect);
     template <typename T>
     friend auto track(T&) -> LifetimeView<T>;
+    FocusPolicy focus_policy_;
+    SizePolicy width_policy_;
+    SizePolicy height_policy_;
+    bool visible_ = true;
+    bool enabled_ = true;
+    bool overlay_ = false;
+    bool modal_ = false;
+    std::size_t overlay_order_ = 0;
+    ShortcutHandler shortcuts_;
+    void routing_changed();
+    std::size_t tree_index_ = 0;
     Rect bounds_;
     bool focused_ = false;
     bool input_enabled_ = true;
@@ -351,13 +372,13 @@ template <typename T>
 concept WidgetDerived = std::derived_from<std::remove_cv_t<T>, Widget>;
 
 /** Assign both width and height policies and return the same widget; use individual
- * fields for one axis.
+ * setters for one axis.
  */
 template <WidgetDerived WidgetType>
 auto operator|(WidgetType& w, SizePolicy sp) -> WidgetType&
 {
-    w.width_policy = sp;
-    w.height_policy = sp;
+    w.set_width_policy(sp);
+    w.set_height_policy(sp);
     return w;
 }
 
@@ -365,8 +386,8 @@ auto operator|(WidgetType& w, SizePolicy sp) -> WidgetType&
 template <WidgetDerived WidgetType>
 auto operator|(WidgetType&& w, SizePolicy sp) -> WidgetType
 {
-    w.width_policy = sp;
-    w.height_policy = sp;
+    w.set_width_policy(sp);
+    w.set_height_policy(sp);
     return w;
 }
 
@@ -374,7 +395,7 @@ auto operator|(WidgetType&& w, SizePolicy sp) -> WidgetType
 template <WidgetDerived WidgetType>
 auto operator|(WidgetType& w, FocusPolicy fp) -> WidgetType&
 {
-    w.focus_policy = fp;
+    w.set_focus_policy(fp);
     return w;
 }
 
@@ -382,7 +403,7 @@ auto operator|(WidgetType& w, FocusPolicy fp) -> WidgetType&
 template <WidgetDerived WidgetType>
 auto operator|(WidgetType&& w, FocusPolicy fp) -> WidgetType
 {
-    w.focus_policy = fp;
+    w.set_focus_policy(fp);
     return w;
 }
 
@@ -392,7 +413,7 @@ namespace filter {
  * evaluated.
  */
 inline constexpr auto is_visible =
-    std::views::filter([](Widget const& w) { return w.visible; });
+    std::views::filter([](Widget const& w) { return w.visible(); });
 
 }  // namespace filter
 

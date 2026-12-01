@@ -9,7 +9,11 @@
 and animations. Callback posts wait for the next step. Input order is preserved;
 repaint requests coalesce into one pending frame. Quit stops the batch and suppresses
 painting. `paint(handler)` clears and paints once when a frame is pending. For an
-`Application`, clearing applies the theme background in the same pass. Resize
+`Application`, both the headless and terminal drivers reconcile layout, focus, and
+attachment after the batch and before paint. Widget repaint requests clear the
+affected screen rows to the theme background and repaint overlapping widgets in
+stacking order. Full-frame requests include resize, theme, structural changes,
+`Application::request_repaint()`, and unscoped `EventResponse::repaint`. Resize
 resets frame storage before calling a handler's resize overload, if present.
 
 ## Waiting and terminal input

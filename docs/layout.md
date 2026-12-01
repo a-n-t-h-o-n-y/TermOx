@@ -16,8 +16,8 @@ Short snippets below go inside `main()` with `<ox/ox.hpp>` included.
 #include <ox/ox.hpp>
 
 auto controls = ox::Row{ox::Label{"Name"}, ox::LineEdit{}};
-controls.gap = 1;
-controls.cross_align = ox::CrossAlign::Center;
+controls.set_gap(1);
+controls.set_cross_align(ox::CrossAlign::Center);
 ```
 
 Rows place children horizontally; columns place them vertically. `gap` separates
@@ -30,7 +30,7 @@ and borrowed children.
 
 ### Size policies
 
-`width_policy` and `height_policy` control each axis independently. Common choices
+`set_width_policy()` and `set_height_policy()` control each axis independently. Common choices
 are `SizePolicy::fixed(cells)`, `min(cells)`, `max(cells)`, and `flex(weight)`.
 Single-line controls normally reserve one row; flexible widgets use spare space.
 `widget | SizePolicy` sets both axes, so edit individual policies for a one-axis constraint.
@@ -41,17 +41,23 @@ sizes cannot fit, children and gaps shrink to the available area. See
 
 ## Changing a layout
 
-After editing children, visibility, spacing, alignment, or size policies, call
-`refresh()` on the affected layout. Using `controls` from above:
+Layout setters schedule arrangement automatically. For example,
 
 ```cpp
-controls.gap = 2;
-controls.cross_align = ox::CrossAlign::End;
-controls.refresh();
+controls.set_gap(2);
+controls.set_cross_align(ox::CrossAlign::End);
 ```
 
-This arranges children at the current bounds and requests repaint. Refresh a nested
-layout when its children change, even if its own bounds remain the same.
+Use `emplace_child` to append a widget to a dynamic layout. Group other container
+changes inside `edit_children`. The application settles the layout before painting.
+
+```cpp
+auto rows = ox::Column<std::vector<ox::Label>>{};
+rows.emplace_child("First");
+rows.edit_children([](auto& items) { items.clear(); });
+```
+
+A detached layout can be arranged immediately with `arrange(layout, bounds)`.
 
 ## Padding, borders, and dividers
 

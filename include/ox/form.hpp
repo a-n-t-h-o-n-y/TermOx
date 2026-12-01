@@ -21,11 +21,10 @@ struct FormField {
 };
 /** Own ordinary tuple/range fields; validators return a message or nullopt. */
 template <LayoutContainer Container>
-class Form : public Widget {
+class Form : public Widget, public detail::ChildStorage<Container, Form<Container>> {
+    using Storage = detail::ChildStorage<Container, Form<Container>>;
    public:
     using Widget::handle;
-    /** Field widget storage; its element count must equal the field-description count. */
-    Container children;
     /** Base drawing style; explicit colors take precedence over theme defaults. */
     Style style = {};
     /** Style patch for validation messages below form fields. */
@@ -46,11 +45,11 @@ class Form : public Widget {
      * Ctrl+Enter submission.
      */
     Form(Container children, std::vector<FormField> fields)
-        : Widget{}, children{std::move(children)}
+        : Widget{}, Storage{std::move(children)}
     {
         set_fields(std::move(fields));
         auto lifetime = track(*this);
-        shortcuts = [lifetime](KeyEvent const& event) {
+        set_shortcuts([lifetime](KeyEvent const& event) {
             auto* self = lifetime.try_get();
             if (!self ||
                 !event.matches(KeyCode::Enter, {.ctrl = true}, KeyAction::Press)) {
@@ -61,7 +60,7 @@ class Form : public Widget {
                 return n.widget.valid() && n.widget.get().is_focused();
             });
             return focused ? self->handle(event) : EventResponse{};
-        };
+        });
     }
     /** Borrow field labels, help, and callbacks until set_fields(). */
     auto fields() const -> std::span<FormField const> { return fields_; }
@@ -76,7 +75,7 @@ class Form : public Widget {
     void set_fields(std::vector<FormField> fields)
     {
         std::size_t count = 0;
-        detail::for_each_child(children, [&](Widget const&) { ++count; });
+        detail::for_each_child(this->children, [&](Widget const&) { ++count; });
         if (fields.size() != count) throw std::invalid_argument{"Form field count"};
         for (auto const& f : fields) {
             validate_row_text(f.label);
@@ -93,11 +92,12 @@ class Form : public Widget {
      */
     auto submit() -> bool
     {
+        check();
         auto lifetime = track(*this);
         auto validators = fields_;
         auto widgets = std::vector<LifetimeView<Widget>>{};
         auto commits = std::vector<std::function<bool()>>{};
-        detail::for_each_child(children, [&](auto& w) {
+        detail::for_each_child(this->children, [&](auto& w) {
             widgets.push_back(track(static_cast<Widget&>(w)));
             auto target = track(w);
             if constexpr (requires { { w.commit() } -> std::same_as<bool>; }) {
@@ -152,9 +152,9 @@ class Form : public Widget {
         return valid;
     }
     auto get_children() -> zzz::Generator<Widget&> override
-    { return detail::child_references(children); }
+    { return detail::child_references(this->children); }
     auto get_children() const -> zzz::Generator<Widget const&> override
-    { return detail::child_references(children); }
+    { return detail::child_references(this->children); }
     auto handle(KeyEvent const& e) -> EventResponse override
     {
         if (is_enabled() &&
@@ -176,12 +176,12 @@ class Form : public Widget {
         auto labels = label_extent(a, p);
         std::int64_t width = labels, height = 0;
         std::size_t i = 0;
-        detail::for_each_child(children, [&](Widget const& w) {
+        detail::for_each_child(this->children, [&](Widget const& w) {
             auto available_width = std::max(0, a.width - labels);
             auto field_width =
-                fit_length(available_width, w.width_policy, available_width, true);
+                fit_length(available_width, w.width_policy(), available_width, true);
             auto s = w.measure({field_width, a.height}, p);
-            s.width = fit_length(s.width, w.width_policy, available_width, false);
+            s.width = fit_length(s.width, w.width_policy(), available_width, false);
             width = std::max(width, (std::int64_t)labels + s.width);
             height += std::max(1, s.height) + (message(i).empty() ? 0 : 1);
             if (i++) height += gap;
@@ -222,11 +222,11 @@ class Form : public Widget {
         auto policies = std::vector<SizePolicy>{};
         auto extra = 0;
         std::size_t i = 0;
-        detail::for_each_child(children, [&](Widget const& w) {
-            auto p = w.height_policy;
+        detail::for_each_child(this->children, [&](Widget const& w) {
+            auto p = w.height_policy();
             auto available_width = std::max(0, size().width - labels);
             auto field_width =
-                fit_length(available_width, w.width_policy, available_width, true);
+                fit_length(available_width, w.width_policy(), available_width, true);
             auto natural =
                 w.measure({field_width, size().height}, glyph_width_policy()).height;
             p.minimum = std::max(p.minimum, std::min(p.maximum, std::max(1, natural)));
@@ -246,7 +246,7 @@ class Form : public Widget {
         }
         rects_ = rects;
         auto widgets = std::vector<LifetimeView<Widget>>{};
-        detail::for_each_child(children,
+        detail::for_each_child(this->children,
                                [&](Widget& w) { widgets.push_back(track(w)); });
         auto lifetime = track(*this);
         for (std::size_t j = 0; j < widgets.size(); ++j) {
@@ -254,7 +254,7 @@ class Form : public Widget {
             if (widgets[j].valid()) {
                 auto bounds=rects[j];
                 bounds.size.width =
-                    fit_length(bounds.size.width, widgets[j].get().width_policy,
+                    fit_length(bounds.size.width, widgets[j].get().width_policy(),
                                bounds.size.width, true);
                 arrange(widgets[j].get(), bounds);
             }
@@ -271,7 +271,7 @@ class Form : public Widget {
         if (gap < 0 || (label_width && *label_width < 0))
             throw std::invalid_argument{"Form layout options"};
         std::size_t n = 0;
-        detail::for_each_child(children, [&](Widget const&) { ++n; });
+        detail::for_each_child(this->children, [&](Widget const&) { ++n; });
         if (n != fields_.size())
             throw std::invalid_argument{"Form field count changed"};
     }

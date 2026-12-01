@@ -27,6 +27,31 @@ ListView::ListView(Options x)
       show_indicator{x.show_indicator},
       empty_text{std::move(x.empty_text)}
 { set_items(std::move(x.items)); }
+auto ListView::measure_widths(std::span<ListItem const> items,
+                              esc::WidthPolicy policy) const
+    -> std::map<int, std::size_t>
+{
+    std::map<int, std::size_t> counts;
+    for (auto const& item : items)
+        ++counts[single_line_width(item.text, policy)];
+    return counts;
+}
+
+void ListView::ensure_widths(esc::WidthPolicy policy) const
+{
+    if (!detail::same_width_policy(width_policy_cache_.get(), policy)) {
+        auto counts = measure_widths(items_, policy);
+        width_policy_cache_.set(policy);
+        width_counts_.swap(counts);
+    }
+}
+
+void ListView::remove_width(int width)
+{
+    auto it = width_counts_.find(width);
+    if (--it->second == 0) width_counts_.erase(it);
+}
+
 void ListView::set_items(std::vector<ListItem> items)
 {
     if (items.size() > (std::size_t)std::numeric_limits<int>::max()) {
@@ -35,6 +60,10 @@ void ListView::set_items(std::vector<ListItem> items)
     for (auto const& item : items) {
         validate_row_text(item.text);
     }
+    auto policy = glyph_width_policy();
+    auto counts = measure_widths(items, policy);
+    width_policy_cache_.set(policy);
+    width_counts_.swap(counts);
     items_ = std::move(items);
     ++items_revision_;
     click_row_.reset();
@@ -48,6 +77,11 @@ void ListView::set_item(std::size_t index, ListItem item)
 {
     if (index >= items_.size()) { throw std::out_of_range{"List item"}; }
     validate_row_text(item.text);
+    auto policy = glyph_width_policy();
+    ensure_widths(policy);
+    auto previous = single_line_width(items_[index].text, policy);
+    ++width_counts_[single_line_width(item.text, policy)];
+    remove_width(previous);
     items_[index] = std::move(item);
     ++items_revision_;
     click_row_.reset();
@@ -68,7 +102,17 @@ void ListView::insert_item(std::size_t index, ListItem item)
     if (items_.size() == (std::size_t)std::numeric_limits<int>::max()) {
         throw std::length_error{"List extent"};
     }
-    items_.insert(items_.begin() + (std::ptrdiff_t)index, std::move(item));
+    auto policy = glyph_width_policy();
+    ensure_widths(policy);
+    auto width = single_line_width(item.text, policy);
+    ++width_counts_[width];
+    try {
+        items_.insert(items_.begin() + (std::ptrdiff_t)index, std::move(item));
+    }
+    catch (...) {
+        remove_width(width);
+        throw;
+    }
     ++items_revision_;
     click_row_.reset();
     for (auto& row : selection_.rows) {
@@ -81,6 +125,9 @@ void ListView::insert_item(std::size_t index, ListItem item)
 void ListView::erase_item(std::size_t index)
 {
     if (index >= items_.size()) { throw std::out_of_range{"List erasure"}; }
+    auto policy = glyph_width_policy();
+    ensure_widths(policy);
+    remove_width(single_line_width(items_[index].text, policy));
     items_.erase(items_.begin() + (std::ptrdiff_t)index);
     ++items_revision_;
     click_row_.reset();
@@ -103,12 +150,8 @@ auto ListView::measure(Area available, esc::WidthPolicy policy) const -> Area
         validate_row_text(empty_text);
         return {measure_text(empty_text, available, TextWrap::None, policy).width, 1};
     }
-    if (layouts_.size() < items_.size()) { layouts_.resize(items_.size()); }
-    int width = 0;
-    for (std::size_t i = 0; i < items_.size(); ++i) {
-        layouts_[i].update(items_[i].text, available.width, TextWrap::None, policy);
-        width = std::max(width, text_content_size(layouts_[i]).width);
-    }
+    ensure_widths(policy);
+    int width = width_counts_.empty() ? 0 : width_counts_.rbegin()->first;
     if (indicator_width()) {
         if (width > std::numeric_limits<int>::max() - indicator_width())
             throw std::length_error{"List extent"};
@@ -229,8 +272,10 @@ auto ListView::paint(Canvas canvas) -> Cursor
         paint_row_text(canvas.subcanvas({}, {size().width, std::min(1, size().height)}),
                        empty_text, Align::Left, ink, empty_layout_);
     }
-    if (layouts_.size() < items_.size()) { layouts_.resize(items_.size()); }
     auto const [first, last] = visible_rows(canvas, offset_.y, items_.size());
+    // A partial repaint may touch one row of a larger, already cached viewport.
+    auto capacity = std::min(items_.size(), (std::size_t)canvas.size().height);
+    layouts_.resize(std::clamp(layouts_.size(), (std::size_t)(last - first), capacity));
     auto const hovered = hovered_row();
     for (int row = first; row < last; ++row) {
         auto const& item = items_[(std::size_t)row];
@@ -275,7 +320,8 @@ auto ListView::paint(Canvas canvas) -> Cursor
                 .subcanvas(
                     {-offset_.x, 0},
                     {std::max(0, std::max(content_.width, size().width) - gutter), 1}),
-            item.text, Align::Left, normal, layouts_[(std::size_t)row]);
+            item.text, Align::Left, normal,
+            layouts_[(std::size_t)row % layouts_.size()]);
     }
     return {};
 }

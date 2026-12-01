@@ -1,4 +1,5 @@
 #include <ox/core/text.hpp>
+#include <ox/detail/width_policy.hpp>
 
 #include <algorithm>
 #include <concepts>
@@ -66,19 +67,25 @@ auto add_columns(int a, int b) -> int
     return a + b;
 }
 
-auto same_policy(esc::WidthPolicy a, esc::WidthPolicy b) -> bool
-{
-    return a.ambiguous == b.ambiguous && a.emoji == b.emoji &&
-           a.clusters == b.clusters && a.orphan_marks == b.orphan_marks &&
-           a.unassigned == b.unassigned &&
-           std::ranges::equal(a.overrides, b.overrides, [](auto x, auto y) {
-               return x.scalar == y.scalar && x.cells == y.cells;
-           });
-}
-
 auto whitespace(std::string_view cluster) -> bool
 { return cluster == " " || cluster == "\t" || cluster == "\n"; }
 }  // namespace
+
+auto single_line_width(std::string_view text, esc::WidthPolicy policy) -> int
+{
+    if (esc::grapheme_width(" ", policy) != 1)
+        throw std::invalid_argument{"Text layout requires one-column spaces"};
+    if (policy.overrides.empty() &&
+        std::ranges::all_of(text, [](unsigned char c) { return c >= 32 && c < 127; })) {
+        if (text.size() > (std::size_t)std::numeric_limits<int>::max())
+            throw std::length_error{"Text column count overflow"};
+        return (int)text.size();
+    }
+    int width = 0;
+    for (auto cluster : esc::graphemes(text))
+        width = add_columns(width, columns(cluster, policy));
+    return width;
+}
 
 auto display_grapheme(std::string_view cluster,
                       int column,
@@ -302,7 +309,8 @@ auto TextLayout::update(std::string_view text,
                         int tab_width) -> bool
 {
     auto const new_text = width_ < 0 || text_ != text;
-    auto const new_policy = width_ < 0 || !same_policy(this->policy(), policy);
+    auto const new_policy =
+        width_ < 0 || !detail::same_width_policy(this->policy(), policy);
     if (!new_text && !new_policy && width_ == width && wrap_ == wrap &&
         tab_width_ == tab_width) {
         return false;

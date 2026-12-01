@@ -127,11 +127,11 @@ class BasicNumericEdit : public Widget {
                            self.sync();
                    }}(*this);
         auto lifetime = track(*this);
-        editor.shortcuts = [lifetime](KeyEvent const& e) {
+        editor.set_shortcuts([lifetime](KeyEvent const& e) {
             auto* self = lifetime.try_get();
             return self && self->editor.is_focused() ? self->handle(e)
                                                      : EventResponse{};
-        };
+        });
     }
     /** Return typed bounds and stepping policy by value. */
     auto range() const -> Range { return range_; }

@@ -1,4 +1,5 @@
 #include <ox/focus.hpp>
+#include <ox/application.hpp>
 
 #include <algorithm>
 #include <ranges>
@@ -11,7 +12,7 @@ auto eligible(std::span<WidgetNode const> tree, LifetimeView<Widget> target) -> 
     return std::ranges::any_of(tree, [&](auto const& node) {
         return node.widget == target && node.input && node.visible.size.width > 0 &&
                node.visible.size.height > 0 && target.valid() &&
-               target.get().focus_policy != FocusPolicy::None;
+               target.get().focus_policy() != FocusPolicy::None;
     });
 }
 auto tab_candidate(WidgetNode const& node) -> bool
@@ -20,7 +21,7 @@ auto tab_candidate(WidgetNode const& node) -> bool
         !node.widget.valid()) {
         return false;
     }
-    auto const policy = node.widget.get().focus_policy;
+    auto const policy = node.widget.get().focus_policy();
     return policy == FocusPolicy::Tab || policy == FocusPolicy::Strong;
 }
 }  // namespace
@@ -47,8 +48,14 @@ auto Focus::clear() -> EventResponse
 auto Focus::set(Widget& widget) -> EventResponse
 {
     auto target = track(widget);
-    auto tree = widget_tree(root_.get());
-    if (!eligible(tree, target)) {
+    auto can_focus = [&] {
+        if (!root_.valid() || !target.valid()) return false;
+        auto& root = root_.get();
+        if (auto* app = root.application_; app && app->head_ == root_)
+            return app->can_focus(target.get());
+        return eligible(widget_tree(root), target);
+    };
+    if (!can_focus()) {
         throw std::invalid_argument{"Focus target is not eligible in this application"};
     }
     if (in_focus_ == target) { return {}; }
@@ -59,10 +66,9 @@ auto Focus::set(Widget& widget) -> EventResponse
         return response;
     }
     if (!root_.valid()) { return response; }
-    widget_tree(root_.get(), tree);
-    if (!eligible(tree, target)) {
+    if (!can_focus()) {
         recover_ = true;
-        return combine(response, reconcile(tree));
+        return combine(response, reconcile(widget_tree(root_.get())));
     }
     in_focus_ = target;
     recover_ = true;
@@ -77,7 +83,7 @@ auto Focus::reconcile(std::span<WidgetNode const> tree) -> EventResponse
     auto active = LifetimeView<Widget>{};
     for (auto const& node : tree) {
         if (node.input && node.visible.size.width && node.visible.size.height &&
-            node.widget.valid() && node.widget.get().modal) {
+            node.widget.valid() && node.widget.get().modal()) {
             active = node.widget;
         }
     }
@@ -87,7 +93,7 @@ auto Focus::reconcile(std::span<WidgetNode const> tree) -> EventResponse
     while (!scopes_.empty() && scopes_.back().first != active) {
         auto const still_present = std::ranges::any_of(tree, [&](auto const& n) {
             return n.widget == scopes_.back().first && n.widget.valid() &&
-                   n.widget.get().visible && n.widget.get().modal &&
+                   n.widget.get().visible() && n.widget.get().modal() &&
                    n.visible.size.width && n.visible.size.height;
         });
         if (active.valid() && still_present && !existing) { break; }
@@ -119,7 +125,7 @@ auto Focus::advance(std::span<WidgetNode const> tree, bool backward) -> EventRes
     auto const end = candidates.end();
     if (first == end) {
         for (auto const& node : tree) {
-            if (node.input && node.widget.valid() && node.widget.get().modal &&
+            if (node.input && node.widget.valid() && node.widget.get().modal() &&
                 eligible(tree, node.widget)) {
                 return set(node.widget.get());
             }
